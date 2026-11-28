@@ -30,6 +30,33 @@ jobs:
           }
           Expand-Archive -Path "IPTV_Checker_Windows_Source.zip" -DestinationPath "source" -Force
 
+      - name: Enhance progress indicator
+        shell: pwsh
+        run: |
+          @'
+          from pathlib import Path
+          p = Path("source/IPTV_Checker_Windows/iptv_checker/main.py")
+          s = p.read_text(encoding="utf-8")
+          replacements = [
+              ('QProgressBar { background:#30363c; border:0; border-radius:5px; text-align:center; height:16px; }\\n          QProgressBar::chunk { background:#f28c18; border-radius:5px; }',
+               'QProgressBar { background:#30363c; border:1px solid #59616a; border-radius:7px; text-align:center; height:24px; color:#ffffff; font-weight:700; }\\n          QProgressBar::chunk { background:#f28c18; border-radius:6px; }'),
+              ('self.progress = QProgressBar(); self.progress.setValue(0)\\n        layout.addWidget(self.progress)',
+               'self.progress = QProgressBar(); self.progress.setRange(0, 100); self.progress.setValue(0)\\n        self.progress.setFormat("Ожидание проверки")\\n        self.progress.setMinimumHeight(26)\\n        layout.addWidget(self.progress)'),
+              ('self.progress.setMaximum(len(self.channels)); self.progress.setValue(0)',
+               'self.progress.setRange(0, len(self.channels)); self.progress.setValue(0)\\n        self.progress.setFormat("Проверено 0 из %m · 0%")'),
+              ('self.progress.setValue(done)\\n        self.statusBar().showMessage(f"Проверено: {done} из {total}")',
+               'self.progress.setValue(done)\\n        self.progress.setFormat(f"Проверено {done} из {total} · {round(done / total * 100)}%")\\n        self.statusBar().showMessage(f"Проверено: {done} из {total} ({round(done / total * 100)}%)")'),
+              ('self.statusBar().showMessage(f"Проверка завершена. Результатов: {len(self.results)} из {len(self.channels)}")',
+               'self.progress.setFormat(f"Проверка завершена · {len(self.results)} из {len(self.channels)} · 100%")\\n        self.statusBar().showMessage(f"Проверка завершена. Результатов: {len(self.results)} из {len(self.channels)}")')
+          ]
+          for old, new in replacements:
+              if old not in s:
+                  raise SystemExit(f"Не найден ожидаемый фрагмент для замены: {old[:70]}")
+              s = s.replace(old, new, 1)
+          p.write_text(s, encoding="utf-8")
+          '@ | Set-Content -Encoding utf8 patch_progress.py
+          python patch_progress.py
+
       - name: Install Python dependencies
         shell: pwsh
         run: |
