@@ -1,0 +1,65 @@
+name: Build IPTV Checker for Windows
+
+on:
+  push:
+    paths:
+      - "IPTV_Checker_Windows_Source.zip"
+      - ".github/workflows/build-windows.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Extract source archive
+        shell: pwsh
+        run: |
+          if (!(Test-Path "IPTV_Checker_Windows_Source.zip")) {
+            throw "Upload IPTV_Checker_Windows_Source.zip to the repository root first."
+          }
+          Expand-Archive -Path "IPTV_Checker_Windows_Source.zip" -DestinationPath "source" -Force
+
+      - name: Install Python dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install PySide6 pyinstaller
+
+      - name: Download FFmpeg
+        shell: pwsh
+        run: |
+          Invoke-WebRequest "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip" -OutFile ffmpeg.zip
+          Expand-Archive ffmpeg.zip -DestinationPath ffmpeg-download -Force
+          $bin = Get-ChildItem "ffmpeg-download" -Directory | Select-Object -First 1
+          New-Item -ItemType Directory -Force "source/ffmpeg" | Out-Null
+          Copy-Item "$($bin.FullName)/bin/*" "source/ffmpeg/" -Force
+
+      - name: Build application
+        shell: pwsh
+        run: |
+          Set-Location "source/IPTV_Checker_Windows"
+          python -m PyInstaller --noconfirm --clean --windowed --onedir --name IPTVChecker --add-data "ffmpeg;ffmpeg" iptv_checker/main.py
+
+      - name: Package Windows build
+        shell: pwsh
+        run: |
+          Compress-Archive -Path "source/IPTV_Checker_Windows/dist/IPTVChecker/*" -DestinationPath "IPTVChecker-Windows.zip" -Force
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: IPTVChecker-Windows
+          path: IPTVChecker-Windows.zip
+          if-no-files-found: error
+          retention-days: 14
