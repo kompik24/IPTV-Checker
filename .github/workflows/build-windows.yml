@@ -42,8 +42,8 @@ jobs:
           Invoke-WebRequest "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip" -OutFile ffmpeg.zip
           Expand-Archive ffmpeg.zip -DestinationPath ffmpeg-download -Force
           $bin = Get-ChildItem "ffmpeg-download" -Directory | Select-Object -First 1
-          New-Item -ItemType Directory -Force "source/ffmpeg" | Out-Null
-          Copy-Item "$($bin.FullName)/bin/*" "source/ffmpeg/" -Force
+          New-Item -ItemType Directory -Force "source/IPTV_Checker_Windows/ffmpeg" | Out-Null
+          Copy-Item "$($bin.FullName)/bin/*" "source/IPTV_Checker_Windows/ffmpeg/" -Force
 
       - name: Build application
         shell: pwsh
