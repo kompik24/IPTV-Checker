@@ -74,7 +74,7 @@ class MainActivity : ComponentActivity() {
             var working by remember { mutableIntStateOf(0) }
             var failed by remember { mutableIntStateOf(0) }
             var unsupported by remember { mutableIntStateOf(0) }
-            var results by remember { mutableStateOf<Map<String, String>>(emptyMap()) }\n            var unsupported by remember { mutableIntStateOf(0) }
+            var results by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
 
             onPlaylistLoaded = { label, body ->
                 channels = parseM3u(body)
@@ -119,7 +119,8 @@ class MainActivity : ComponentActivity() {
                             StatCard("Всего", channels.size.toString(), Modifier.weight(1f))
                             StatCard("Проверено", checked.toString(), Modifier.weight(1f))
                             StatCard("Рабочие", working.toString(), Modifier.weight(1f))
-                            StatCard("Ошибки", failed.toString(), Modifier.weight(1f))\n                            StatCard("Не поддерж.", unsupported.toString(), Modifier.weight(1f))
+                            StatCard("Ошибки", failed.toString(), Modifier.weight(1f))
+                            StatCard("Не поддерж.", unsupported.toString(), Modifier.weight(1f))
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                             Button(
