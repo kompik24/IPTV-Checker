@@ -263,16 +263,26 @@ _HTTP_ERR_RE = re.compile(r"(?:HTTP error|Server returned)\s*(\d{3})|\b(40[0-9]|
                           re.I)
 
 
+# Windows (UCRT): ETIMEDOUT = 138, ffmpeg печатает его как «Error number -138 occurred».
+_TIMEOUT_RE = re.compile(r"timed out|timeout|error number -138\b", re.I)
+
+
+def _is_timeout(stderr: str) -> bool:
+    return bool(_TIMEOUT_RE.search(stderr or ""))
+
+
 def _short_error(stderr: str) -> str:
     text = (stderr or "").strip()
     if not text:
         return "нет данных"
+    if _is_timeout(text):
+        return "тайм-аут соединения"
     m = _HTTP_ERR_RE.search(text)
     if m:
         return "HTTP " + (m.group(1) or m.group(2))
     last = text.splitlines()[-1].strip()
     # Убираем префикс с адресом: «http://...: Connection refused» -> «Connection refused»
-    last = re.sub(r"^\S+://\S+?:\s*", "", last)
+    last = re.sub(r"^\S+://\S*?:\s+", "", last)
     return last[:120]
 
 
@@ -349,8 +359,7 @@ def probe_channel(channel: Channel, tools: Tools, runner: Runner, timeout: float
     if code == -2:
         return Result(ERROR, f"не удалось запустить ffprobe: {err}", elapsed_ms=elapsed())
     if code != 0:
-        text = err.lower()
-        if "timed out" in text or "timeout" in text:
+        if _is_timeout(err):
             return Result(TIMEOUT, "нет ответа", elapsed_ms=elapsed())
         return Result(FAILED, _short_error(err), elapsed_ms=elapsed())
     try:

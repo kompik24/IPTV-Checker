@@ -74,6 +74,14 @@ class ParseTests(unittest.TestCase):
         self.assertFalse(core.matches(c, None, "Рабочие", 0, "", ""))
         self.assertFalse(core.matches(c, r, "Все", 0, "", "Кино"))
 
+    def test_error_text(self):
+        self.assertTrue(core._is_timeout("1/x: Error number -138 occurred"))
+        self.assertTrue(core._is_timeout("Connection timed out"))
+        self.assertFalse(core._is_timeout("Connection refused"))
+        self.assertEqual(core._short_error("[tcp @ 0x1] Connection failed\nhttp://127.0.0.1:1/x: Connection refused"),
+                         "Connection refused")
+        self.assertEqual(core._short_error("Server returned 404 Not Found"), "HTTP 404")
+
     def test_mask(self):
         self.assertEqual(core.mask_url("http://u:secret@h/x?token=abc&a=1"), "http://u:***@h/x?token=***&a=1")
 
@@ -172,8 +180,9 @@ class ProbeTests(unittest.TestCase):
     def test_refused(self):
         ch = core.Channel(0, "t", "http://127.0.0.1:1/x")
         r = core.probe_channel(ch, TOOLS, core.Runner(), timeout=5)
-        self.assertEqual(r.status, core.FAILED)
-        self.assertIn("refused", r.detail.lower())
+        # Linux сразу отвечает «Connection refused», Windows — тайм-аутом соединения.
+        self.assertIn(r.status, (core.FAILED, core.TIMEOUT))
+        self.assertTrue(r.detail)
 
     def test_scanner_and_fast_stop(self):
         chans = [core.Channel(i, f"c{i}", self.base + ("/ok.ts" if i % 2 == 0 else "/missing")) for i in range(8)]
