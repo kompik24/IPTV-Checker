@@ -168,7 +168,7 @@ start_block = s[progress_start:progress_end]
 if "self._scan_started = time.monotonic()" not in start_block:
     start_block = start_block.replace(
         "        self.cancel_event.clear()",
-        "        self._scan_started = time.monotonic()\\n        self.cancel_event.clear()",
+        "        self._scan_started = time.monotonic()\n        self.cancel_event.clear()",
         1
     )
     s = s[:progress_start] + start_block + s[progress_end:]
