@@ -80,7 +80,13 @@ s = s.replace(old, new, 1)
 
 old = '''        self.cancel_event.clear()
         self.results.clear()
-        self.progress.setMaximum(len(self.channels)); self.progress.setValue(0)'''
+        # Snapshot all UI values on the GUI thread; worker threads must not read widgets.
+        self._check_channels = list(self.channels)
+        self._check_playback = self.duration.value()
+        self._check_timeout = self.timeout.value()
+        self._check_workers = min(self.threads.value(), 8)
+        self.progress.setRange(0, len(self.channels)); self.progress.setValue(0)
+        self.progress.setFormat("Запуск проверки…")'''
 new = '''        self.cancel_event.clear()
         self.results.clear()
         # Snapshot all UI values on the GUI thread; worker threads must not read widgets.
