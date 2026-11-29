@@ -44,6 +44,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.suspendCancellableCoroutine
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -88,6 +89,8 @@ class MainActivity : ComponentActivity() {
             var results by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
             var parallelism by remember { mutableIntStateOf(8) }
             var selectedChannel by remember { mutableStateOf<Channel?>(null) }
+            var scanStartedAt by remember { mutableLongStateOf(0L) }
+            var scanSpeed by remember { mutableStateOf("—") }
 
             onPlaylistLoaded = { label, body ->
                 channels = parseM3u(body)
@@ -144,6 +147,8 @@ class MainActivity : ComponentActivity() {
                                 onClick = {
                                     if (!checking && channels.isNotEmpty()) {
                                         checking = true; checked=0; working=0; failed=0; unknown=0; results=emptyMap()
+                                        scanStartedAt = SystemClock.elapsedRealtime()
+                                        scanSpeed = "—"
                                         status = "Проверка выполняется"
                                         checkJob = lifecycleScope.launch {
                                             try {
@@ -158,6 +163,8 @@ class MainActivity : ComponentActivity() {
                                                                 withContext(Dispatchers.Main) {
                                                                     results = results + (channel.url to outcome)
                                                                     checked++
+                                                                    val elapsed = (SystemClock.elapsedRealtime() - scanStartedAt).coerceAtLeast(1L) / 1000.0
+                                                                    scanSpeed = String.format(java.util.Locale.US, "%.1f канал/с", checked / elapsed)
                                                                     when (outcome) {
                                                                         "РАБОТАЕТ" -> working++
                                                                         "НЕ ПОДДЕРЖИВАЕТСЯ", "НЕ УДАЛОСЬ ПРОВЕРИТЬ" -> unknown++
@@ -182,7 +189,7 @@ class MainActivity : ComponentActivity() {
                             ) { Text("Проверить") }
                             if (checking) {
                                 OutlinedButton(onClick = { checkJob?.cancel() }) { Text("Остановить проверку") }
-                                Text("Проверено " + checked + " из " + channels.size, color = Color.LightGray)
+                                Text("Проверено " + checked + " из " + channels.size + " · " + scanSpeed, color = Color.LightGray)
                             }
                         }
                         if (checking) LinearProgressIndicator(
