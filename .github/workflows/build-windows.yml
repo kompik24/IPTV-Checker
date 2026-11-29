@@ -5,6 +5,7 @@ on:
     paths:
       - "IPTV_Checker_Windows_Source.zip"
       - ".github/workflows/build-windows.yml"
+      - "fix_scan.py"
   workflow_dispatch:
 
 permissions:
