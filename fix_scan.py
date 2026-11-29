@@ -52,10 +52,10 @@ def check_channel(channel, ffmpeg, ffprobe, playback_seconds, timeout, cancel_ev
         out = probe.stdout
         if "codec_type=" not in out:
             return "Не работает", "В потоке не обнаружены аудио/видео дорожки", "", time.time()-started
-        codecs = ", ".join(re.findall(r"codec_name=([^\\r\\n]+)", out))
+        codecs = ", ".join(re.findall(r"codec_name=([^\r\n]+)", out))
         resolution = ""
-        w = re.search(r"width=(\\d+)", out)
-        h = re.search(r"height=(\\d+)", out)
+        w = re.search(r"width=(\d+)", out)
+        h = re.search(r"height=(\d+)", out)
         if w and h:
             resolution = f"{w.group(1)}×{h.group(1)}"
         if not ffmpeg:
