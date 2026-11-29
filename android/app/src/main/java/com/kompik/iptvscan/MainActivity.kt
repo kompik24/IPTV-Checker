@@ -31,8 +31,18 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.suspendCancellableCoroutine
+import android.os.Handler
+import android.os.Looper
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.coroutines.resume
 
 data class Channel(val name: String, val url: String, val group: String = "")
 
@@ -63,12 +73,12 @@ class MainActivity : ComponentActivity() {
             var checked by remember { mutableIntStateOf(0) }
             var working by remember { mutableIntStateOf(0) }
             var failed by remember { mutableIntStateOf(0) }
-            var results by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
+            var results by remember { mutableStateOf<Map<String, String>>(emptyMap()) }\n            var unsupported by remember { mutableIntStateOf(0) }
 
             onPlaylistLoaded = { label, body ->
                 channels = parseM3u(body)
                 status = if (channels.isEmpty()) "Каналы не найдены" else label + " · " + channels.size + " каналов"
-                checked = 0; working = 0; failed = 0; results = emptyMap()
+                checked = 0; working = 0; failed = 0; unsupported = 0; results = emptyMap()
             }
 
             MaterialTheme(colorScheme = darkColorScheme(
@@ -93,7 +103,7 @@ class MainActivity : ComponentActivity() {
                             Button(
                                 onClick = {
                                     loadFromUrl(url,
-                                        { loaded -> channels = loaded; status = "Загружено каналов: " + loaded.size; checked=0; working=0; failed=0; results=emptyMap() },
+                                        { loaded -> channels = loaded; status = "Загружено каналов: " + loaded.size; checked=0; working=0; failed=0; unsupported=0; results=emptyMap() },
                                         { message -> status = message })
                                 },
                                 enabled = url.startsWith("http"),
@@ -108,7 +118,7 @@ class MainActivity : ComponentActivity() {
                             StatCard("Всего", channels.size.toString(), Modifier.weight(1f))
                             StatCard("Проверено", checked.toString(), Modifier.weight(1f))
                             StatCard("Рабочие", working.toString(), Modifier.weight(1f))
-                            StatCard("Ошибки", failed.toString(), Modifier.weight(1f))
+                            StatCard("Ошибки", failed.toString(), Modifier.weight(1f))\n                            StatCard("Не поддерж.", unsupported.toString(), Modifier.weight(1f))
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                             Button(
@@ -157,7 +167,11 @@ class MainActivity : ComponentActivity() {
                                     Column(Modifier.padding(12.dp)) {
                                         Row(verticalAlignment = Alignment.CenterVertically) {
                                             Text(channel.name, color = Color.White, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
-                                            if (result != null) Text(if (result) "РАБОТАЕТ" else "ОШИБКА", color = if (result) Color(0xFF6DD58C) else Color(0xFFFF6B6B), fontSize = 11.sp)
+                                            if (result != null) Text(result, color = when (result) {
+                                                "РАБОТАЕТ" -> Color(0xFF6DD58C)
+                                                "НЕ ПОДДЕРЖИВАЕТСЯ" -> Color(0xFFFFB15C)
+                                                else -> Color(0xFFFF6B6B)
+                                            }, fontSize = 11.sp)
                                         }
                                         if (channel.group.isNotBlank()) Text(channel.group, color = Color(0xFFFFA64D), fontSize = 12.sp)
                                         Text(channel.url, color = Color.Gray, fontSize = 11.sp, maxLines = 1)
@@ -187,22 +201,45 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private suspend fun probe(address: String): Boolean = withContext(Dispatchers.IO) {
-        currentCoroutineContext().ensureActive()
-        try {
-            val connection = URL(address).openConnection() as HttpURLConnection
-            connection.requestMethod = "GET"
-            connection.connectTimeout = 5000
-            connection.readTimeout = 5000
-            connection.setRequestProperty("Range", "bytes=0-2047")
-            connection.connect()
-            val code = connection.responseCode
-            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-            stream?.use { input -> input.read(ByteArray(2048)) }
-            connection.disconnect()
-            code in 200..299 || code == 206
-        } catch (e: CancellationException) { throw e }
-        catch (_: Exception) { false }
+    private suspend fun probe(address: String): String {
+        val scheme = runCatching { Uri.parse(address).scheme?.lowercase() }.getOrNull()
+        if (scheme in setOf("udp", "rtp", "rtmp", "mms")) return "НЕ ПОДДЕРЖИВАЕТСЯ"
+        if (scheme !in setOf("http", "https", "rtsp")) return "НЕ ПОДДЕРЖИВАЕТСЯ"
+        return withContext(Dispatchers.Main.immediate) {
+            suspendCancellableCoroutine { continuation ->
+                val player = ExoPlayer.Builder(applicationContext).build()
+                val finished = AtomicBoolean(false)
+                lateinit var listener: Player.Listener
+                fun finish(result: String) {
+                    if (finished.compareAndSet(false, true)) {
+                        player.removeListener(listener)
+                        player.release()
+                        if (continuation.isActive) continuation.resume(result)
+                    }
+                }
+                listener = object : Player.Listener {
+                    override fun onPlaybackStateChanged(playbackState: Int) {
+                        if (playbackState == Player.STATE_READY) finish("РАБОТАЕТ")
+                    }
+                    override fun onPlayerError(error: PlaybackException) {
+                        finish("НЕ РАБОТАЕТ")
+                    }
+                }
+                continuation.invokeOnCancellation {
+                    if (finished.compareAndSet(false, true)) {
+                        Handler(Looper.getMainLooper()).post { player.release() }
+                    }
+                }
+                try {
+                    player.addListener(listener)
+                    player.setMediaItem(MediaItem.fromUri(address))
+                    player.playWhenReady = true
+                    player.prepare()
+                } catch (_: Exception) {
+                    finish("НЕ РАБОТАЕТ")
+                }
+            }
+        }
     }
 }
 
