@@ -30,6 +30,13 @@ jobs:
           }
           Expand-Archive -Path "IPTV_Checker_Windows_Source.zip" -DestinationPath "source" -Force
 
+      - name: Upload source for diagnosis
+        uses: actions/upload-artifact@v4
+        with:
+          name: IPTVChecker-source-diagnostic
+          path: source/IPTV_Checker_Windows/iptv_checker/main.py
+          if-no-files-found: error
+
       - name: Enhance progress indicator
         shell: pwsh
         run: |
