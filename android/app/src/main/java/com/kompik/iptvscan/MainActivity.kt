@@ -24,7 +24,11 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.net.HttpURLConnection
@@ -33,6 +37,7 @@ import java.net.URL
 data class Channel(val name: String, val url: String, val group: String = "")
 
 class MainActivity : ComponentActivity() {
+    private var checkJob: Job? = null
     private var onPlaylistLoaded: ((String, String) -> Unit)? = null
     private val openPlaylist = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         uri?.let { selected ->
@@ -110,21 +115,32 @@ class MainActivity : ComponentActivity() {
                                 onClick = {
                                     if (!checking && channels.isNotEmpty()) {
                                         checking = true; checked=0; working=0; failed=0; results=emptyMap()
-                                        lifecycleScope.launch {
-                                            for (channel in channels) {
-                                                val ok = probe(channel.url)
-                                                results = results + (channel.url to ok)
-                                                checked++
-                                                if (ok) working++ else failed++
+                                        status = "Проверка выполняется"
+                                        checkJob = lifecycleScope.launch {
+                                            try {
+                                                for (channel in channels) {
+                                                    currentCoroutineContext().ensureActive()
+                                                    val ok = probe(channel.url)
+                                                    results = results + (channel.url to ok)
+                                                    checked++
+                                                    if (ok) working++ else failed++
+                                                }
+                                                status = "Проверка завершена"
+                                            } catch (_: CancellationException) {
+                                                status = "Проверка остановлена · проверено $checked из ${channels.size}"
+                                            } finally {
+                                                checking = false
+                                                checkJob = null
                                             }
-                                            checking = false
-                                            status = "Проверка завершена"
                                         }
                                     }
                                 },
                                 enabled = channels.isNotEmpty() && !checking
-                            ) { Text(if (checking) "Проверка…" else "Проверить") }
-                            if (checking) Text("Проверено " + checked + " из " + channels.size, color = Color.LightGray)
+                            ) { Text("Проверить") }
+                            if (checking) {
+                                OutlinedButton(onClick = { checkJob?.cancel() }) { Text("Остановить проверку") }
+                                Text("Проверено " + checked + " из " + channels.size, color = Color.LightGray)
+                            }
                         }
                         if (checking) LinearProgressIndicator(
                             progress = { if (channels.isEmpty()) 0f else checked.toFloat()/channels.size },
@@ -172,6 +188,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private suspend fun probe(address: String): Boolean = withContext(Dispatchers.IO) {
+        currentCoroutineContext().ensureActive()
         try {
             val connection = URL(address).openConnection() as HttpURLConnection
             connection.requestMethod = "GET"
@@ -184,7 +201,8 @@ class MainActivity : ComponentActivity() {
             stream?.use { input -> input.read(ByteArray(2048)) }
             connection.disconnect()
             code in 200..299 || code == 206
-        } catch (_: Exception) { false }
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { false }
     }
 }
 
