@@ -6,7 +6,7 @@ on:
       - "IPTV_Checker_Windows_Source.zip"
       - ".github/workflows/build-windows.yml"
       - "fix_scan.py"
-      - "fix_vlc.py"
+      - "fix_player.py"
   workflow_dispatch:
 
 permissions:
@@ -77,9 +77,9 @@ jobs:
         shell: pwsh
         run: python fix_scan.py
 
-      - name: Add VLC path setting without changing scanner
+      - name: Add embedded player without changing scanner
         shell: pwsh
-        run: python fix_vlc.py
+        run: python fix_player.py
 
       - name: Install Python dependencies
         shell: pwsh
@@ -100,7 +100,7 @@ jobs:
         shell: pwsh
         run: |
           Set-Location "source/IPTV_Checker_Windows"
-          python -m PyInstaller --noconfirm --clean --windowed --onedir --name IPTVChecker --add-data "ffmpeg;ffmpeg" iptv_checker/main.py
+          python -m PyInstaller --noconfirm --clean --windowed --onedir --name IPTVChecker --collect-all PySide6.QtMultimedia --collect-all PySide6.QtMultimediaWidgets --add-data "ffmpeg;ffmpeg" iptv_checker/main.py
 
       - name: Package Windows build
         shell: pwsh
@@ -115,4 +115,4 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-# rebuild after scan patch
+# rebuild with embedded Qt Multimedia player
