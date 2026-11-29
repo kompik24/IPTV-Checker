@@ -176,7 +176,7 @@ if "self._scan_started = time.monotonic()" not in start_block:
 old_progress = '''    @Slot(int,int)
     def on_progress(self,done,total):
         self.progress.setValue(done)
-        self.statusBar().showMessage(f"Проверено: {done} из {total}")
+        self.statusBar().showMessage(f"Проверено: {done} из {total} ({round(done / total * 100)}%)")
 '''
 new_progress = '''    @Slot(int,int)
     def on_progress(self,done,total):
