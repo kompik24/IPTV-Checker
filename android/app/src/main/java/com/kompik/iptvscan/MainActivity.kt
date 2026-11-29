@@ -294,14 +294,14 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun EmbeddedPlayer(channel: Channel, onClose: () -> Unit) {
     val context = LocalContext.current
-    val player = remember(channel.url) {
+    val exoPlayer = remember(channel.url) {
         ExoPlayer.Builder(context).build().apply {
             setMediaItem(MediaItem.fromUri(channel.url))
             prepare()
             playWhenReady = true
         }
     }
-    DisposableEffect(player) { onDispose { player.release() } }
+    DisposableEffect(exoPlayer) { onDispose { exoPlayer.release() } }
     Card(
         colors = CardDefaults.cardColors(containerColor = Color(0xFF202630)),
         shape = RoundedCornerShape(12.dp),
@@ -313,7 +313,7 @@ private fun EmbeddedPlayer(channel: Channel, onClose: () -> Unit) {
                 TextButton(onClick = onClose) { Text("Закрыть", color = Color(0xFFFFA64D)) }
             }
             AndroidView(
-                factory = { viewContext -> PlayerView(viewContext).apply { player = player; useController = true } },
+                factory = { viewContext -> PlayerView(viewContext).apply { player = exoPlayer; useController = true } },
                 modifier = Modifier.fillMaxWidth().height(220.dp)
             )
         }
