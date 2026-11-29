@@ -140,7 +140,7 @@ replacement = '''    def start_check(self):
 s = s[:start] + replacement + s[end:]
 
 # Make completion text accurately distinguish a user-cancelled partial scan.
-start = s.index("    @Slot()\\n    def on_finished(self):")
+start = s.index("    @Slot()\n    def on_finished(self):")
 end = s.index("    def stop_check(self):", start)
 replacement = '''    @Slot()
     def on_finished(self):
