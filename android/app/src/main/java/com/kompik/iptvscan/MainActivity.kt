@@ -77,9 +77,11 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
@@ -125,6 +127,86 @@ enum class ResultFilter(val label: String) {
     UNCLEAR("Неясно")
 }
 
+/** Минимальная высота кадра для фильтра по качеству. */
+enum class QualityFilter(val label: String, val minHeight: Int) {
+    ANY("Любое", 0),
+    HD("HD 720+", 720),
+    FHD("FHD 1080+", 1080),
+    UHD("4K", 2160)
+}
+
+/** Параметры потока, прочитанные из выбранных дорожек плеера. */
+data class StreamInfo(
+    val width: Int = 0,
+    val height: Int = 0,
+    val bitrate: Int = 0,          // бит/с, 0 — неизвестно
+    val videoCodec: String? = null,
+    val fps: Float = 0f,
+    val hasVideo: Boolean = true
+) {
+    val quality: String
+        get() = when {
+            height >= 2160 -> "4K"
+            height >= 1080 -> "FHD"
+            height >= 720 -> "HD"
+            height > 0 -> "SD"
+            else -> ""
+        }
+
+    fun describe(): String {
+        val parts = ArrayList<String>()
+        if (!hasVideo) parts += "только аудио"
+        if (height > 0) parts += "${width}×${height}"
+        if (quality.isNotEmpty()) parts += quality
+        if (bitrate > 0) {
+            parts += if (bitrate >= 1_000_000) {
+                String.format(Locale.US, "%.1f Мбит/с", bitrate / 1_000_000.0)
+            } else {
+                "${bitrate / 1000} кбит/с"
+            }
+        }
+        videoCodec?.let { parts += it }
+        if (fps > 0f) parts += String.format(Locale.US, "%.0f fps", fps)
+        return parts.joinToString(" · ")
+    }
+}
+
+class ProbeResult(val outcome: Outcome, val info: StreamInfo? = null)
+
+private fun codecName(mime: String?): String? = when (mime) {
+    null -> null
+    "video/avc" -> "H.264"
+    "video/hevc" -> "H.265"
+    "video/av01" -> "AV1"
+    "video/x-vnd.on2.vp9" -> "VP9"
+    "video/mpeg2" -> "MPEG-2"
+    "video/mp4v-es" -> "MPEG-4"
+    else -> mime?.substringAfter('/')?.uppercase()
+}
+
+private fun selectedFormat(player: ExoPlayer, trackType: Int) =
+    player.currentTracks.groups
+        .firstOrNull { it.type == trackType && it.isSelected }
+        ?.let { g -> (0 until g.length).firstOrNull { g.isTrackSelected(it) }?.let { g.getTrackFormat(it) } }
+
+private fun readInfo(player: ExoPlayer): StreamInfo {
+    val video = selectedFormat(player, C.TRACK_TYPE_VIDEO)
+    val audio = selectedFormat(player, C.TRACK_TYPE_AUDIO)
+    val size = player.videoSize
+    val w = if (video != null && video.width > 0) video.width else size.width
+    val h = if (video != null && video.height > 0) video.height else size.height
+    val vBitrate = video?.bitrate?.takeIf { it > 0 } ?: 0
+    val aBitrate = audio?.bitrate?.takeIf { it > 0 } ?: 0
+    return StreamInfo(
+        width = w,
+        height = h,
+        bitrate = if (vBitrate > 0) vBitrate + aBitrate else 0,
+        videoCodec = codecName(video?.sampleMimeType),
+        fps = video?.frameRate?.takeIf { it > 0f } ?: 0f,
+        hasVideo = video != null
+    )
+}
+
 /** id уникален в рамках плейлиста: одинаковые URL больше не склеиваются. */
 data class Channel(
     val id: Int,
@@ -158,10 +240,12 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
 
     var parallelism by mutableIntStateOf(8)
     var filter by mutableStateOf(ResultFilter.ALL)
+    var quality by mutableStateOf(QualityFilter.ANY)
     var query by mutableStateOf("")
     var selected by mutableStateOf<Channel?>(null)
 
     val results = mutableStateMapOf<Int, Outcome>()
+    val details = mutableStateMapOf<Int, StreamInfo>()
 
     private var scanJob: Job? = null
     private var loadJob: Job? = null
@@ -170,7 +254,8 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
     fun computeVisible(): List<Channel> {
         val q = query.trim()
         val f = filter
-        if (f == ResultFilter.ALL && q.isEmpty()) return channels
+        val minHeight = quality.minHeight
+        if (f == ResultFilter.ALL && q.isEmpty() && minHeight == 0) return channels
         return channels.filter { ch ->
             val matchesFilter = when (f) {
                 ResultFilter.ALL -> true
@@ -181,7 +266,8 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
                     o == Outcome.UNKNOWN || o == Outcome.UNSUPPORTED
                 }
             }
-            matchesFilter && (q.isEmpty() ||
+            val matchesQuality = minHeight == 0 || (details[ch.id]?.height ?: 0) >= minHeight
+            matchesFilter && matchesQuality && (q.isEmpty() ||
                 ch.name.contains(q, ignoreCase = true) ||
                 ch.group.contains(q, ignoreCase = true))
         }
@@ -283,6 +369,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
         scanJob = null
         scanning = false
         results.clear()
+        details.clear()
         checked = 0; working = 0; failed = 0; unclear = 0
         scanSpeed = "—"
     }
@@ -306,10 +393,10 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
                         async {
                             gate.withPermit {
                                 ensureActive()
-                                val outcome = withTimeoutOrNull(PROBE_TIMEOUT_MS) { probe(channel.url) }
-                                    ?: Outcome.UNKNOWN
+                                val result = withTimeoutOrNull(PROBE_TIMEOUT_MS) { probe(channel.url) }
+                                    ?: ProbeResult(Outcome.UNKNOWN)
                                 ensureActive()
-                                record(channel.id, outcome, startedAt)
+                                record(channel.id, result, startedAt)
                             }
                         }
                     }.awaitAll()
@@ -333,10 +420,11 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
         scanJob?.cancel()
     }
 
-    private fun record(id: Int, outcome: Outcome, startedAt: Long) {
-        results[id] = outcome
+    private fun record(id: Int, result: ProbeResult, startedAt: Long) {
+        results[id] = result.outcome
+        result.info?.let { details[id] = it }
         checked++
-        when (outcome) {
+        when (result.outcome) {
             Outcome.WORKING -> working++
             Outcome.FAILED -> failed++
             else -> unclear++
@@ -345,26 +433,45 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
         scanSpeed = String.format(Locale.US, "%.1f канал/с", checked / elapsed)
     }
 
-    private suspend fun probe(address: String): Outcome {
+    private suspend fun probe(address: String): ProbeResult {
         val scheme = runCatching { Uri.parse(address).scheme?.lowercase() }.getOrNull()
-        if (scheme !in PROBE_SCHEMES) return Outcome.UNSUPPORTED
+        if (scheme !in PROBE_SCHEMES) return ProbeResult(Outcome.UNSUPPORTED)
         return withContext(Dispatchers.Main.immediate) {
-            suspendCancellableCoroutine<Outcome> { continuation ->
+            suspendCancellableCoroutine<ProbeResult> { continuation ->
                 val player = ExoPlayer.Builder(getApplication<Application>()).build()
                 // Проверка не должна быть слышна.
                 player.volume = 0f
                 val finished = AtomicBoolean(false)
+                val mainHandler = Handler(Looper.getMainLooper())
+                var waitingForSize = false
                 lateinit var listener: Player.Listener
-                fun finish(result: Outcome) {
+                fun finish(result: Outcome, info: StreamInfo? = null) {
                     if (finished.compareAndSet(false, true)) {
+                        mainHandler.removeCallbacksAndMessages(null)
                         player.removeListener(listener)
                         player.release()
-                        if (continuation.isActive) continuation.resume(result)
+                        if (continuation.isActive) continuation.resume(ProbeResult(result, info))
                     }
                 }
                 listener = object : Player.Listener {
                     override fun onPlaybackStateChanged(playbackState: Int) {
-                        if (playbackState == Player.STATE_READY) finish(Outcome.WORKING)
+                        if (playbackState != Player.STATE_READY || waitingForSize) return
+                        val info = readInfo(player)
+                        if (info.hasVideo && info.height <= 0) {
+                            // Разрешение приходит чуть позже готовности: ждём до 1,5 с.
+                            waitingForSize = true
+                            mainHandler.postDelayed({
+                                if (!finished.get()) finish(Outcome.WORKING, readInfo(player))
+                            }, 1500)
+                        } else {
+                            finish(Outcome.WORKING, info)
+                        }
+                    }
+
+                    override fun onVideoSizeChanged(videoSize: VideoSize) {
+                        if (waitingForSize && videoSize.height > 0) {
+                            finish(Outcome.WORKING, readInfo(player))
+                        }
                     }
 
                     override fun onPlayerError(error: PlaybackException) {
@@ -387,7 +494,8 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 continuation.invokeOnCancellation {
                     if (finished.compareAndSet(false, true)) {
-                        Handler(Looper.getMainLooper()).post { player.release() }
+                        mainHandler.removeCallbacksAndMessages(null)
+                        mainHandler.post { player.release() }
                     }
                 }
                 try {
@@ -564,6 +672,20 @@ private fun ScannerScreen(vm: ScanViewModel, onPickFile: () -> Unit, onExport: (
                             )
                         }
                     }
+                    Row(
+                        Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Качество:", color = Color.LightGray, fontSize = 13.sp)
+                        QualityFilter.values().forEach { option ->
+                            FilterChip(
+                                selected = vm.quality == option,
+                                onClick = { vm.quality = option },
+                                label = { Text(option.label) }
+                            )
+                        }
+                    }
                     if (vm.channels.isNotEmpty()) {
                         Text("Показано: ${visible.size} из ${vm.channels.size}", color = Color.Gray, fontSize = 12.sp)
                     }
@@ -573,6 +695,7 @@ private fun ScannerScreen(vm: ScanViewModel, onPickFile: () -> Unit, onExport: (
                 ChannelCard(
                     channel = channel,
                     outcome = vm.results[channel.id],
+                    info = vm.details[channel.id],
                     onWatch = { vm.selected = channel },
                     onCopy = { clipboard.setText(AnnotatedString(channel.url)) }
                 )
@@ -582,7 +705,7 @@ private fun ScannerScreen(vm: ScanViewModel, onPickFile: () -> Unit, onExport: (
 }
 
 @Composable
-private fun ChannelCard(channel: Channel, outcome: Outcome?, onWatch: () -> Unit, onCopy: () -> Unit) {
+private fun ChannelCard(channel: Channel, outcome: Outcome?, info: StreamInfo?, onWatch: () -> Unit, onCopy: () -> Unit) {
     Card(
         colors = CardDefaults.cardColors(containerColor = Color(0xFF202630)),
         modifier = Modifier.fillMaxWidth(),
@@ -604,6 +727,9 @@ private fun ChannelCard(channel: Channel, outcome: Outcome?, onWatch: () -> Unit
                 }
             }
             if (channel.group.isNotBlank()) Text(channel.group, color = Color(0xFFFFA64D), fontSize = 12.sp)
+            info?.describe()?.takeIf { it.isNotEmpty() }?.let {
+                Text(it, color = Color(0xFF8FB8E8), fontSize = 12.sp)
+            }
             Text(channel.url, color = Color.Gray, fontSize = 11.sp, maxLines = 1)
             Row {
                 if (outcome == Outcome.WORKING || outcome == null) {
