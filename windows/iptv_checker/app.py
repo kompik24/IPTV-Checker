@@ -11,9 +11,10 @@ from PySide6.QtCore import (QAbstractTableModel, QModelIndex, QObject, QSettings
 from PySide6.QtGui import QAction, QBrush, QColor, QGuiApplication, QPalette
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog, QFrame, QHBoxLayout, QHeaderView,
                                QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox, QProgressBar, QPushButton,
-                               QSpinBox, QTableView, QVBoxLayout, QWidget)
+                               QSpinBox, QSplitter, QTableView, QVBoxLayout, QWidget)
 
 from . import core
+from .player import PlayerPanel
 
 APP_NAME = "IPTV Checker"
 ACCENT = "#f28c18"
@@ -309,7 +310,19 @@ class MainWindow(QMainWindow):
         self.table.setContextMenuPolicy(Qt.CustomContextMenu)
         self.table.customContextMenuRequested.connect(self._context_menu)
         self.table.doubleClicked.connect(lambda _i: self.watch_selected())
-        v.addWidget(self.table, 1)
+        self.player = PlayerPanel()
+        self.player.hide()
+        self.player.closed.connect(self._on_player_closed)
+        self.player.prev_requested.connect(lambda: self._step(-1))
+        self.player.next_requested.connect(lambda: self._step(1))
+        self._playing_id = -1
+        self.splitter = QSplitter(Qt.Horizontal)
+        self.splitter.setChildrenCollapsible(False)
+        self.splitter.addWidget(self.table)
+        self.splitter.addWidget(self.player)
+        self.splitter.setStretchFactor(0, 1)
+        self.splitter.setStretchFactor(1, 0)
+        v.addWidget(self.splitter, 1)
 
         bottom = QHBoxLayout()
         self.status_label = QLabel("Загрузите плейлист")
@@ -341,7 +354,7 @@ class MainWindow(QMainWindow):
 
     def _warn_no_tools(self) -> None:
         QMessageBox.warning(self, APP_NAME, "Не найден ffprobe (часть FFmpeg).\n\n"
-                            "Положите ffmpeg.exe, ffprobe.exe и ffplay.exe в папку «ffmpeg» рядом с программой "
+                            "Положите ffmpeg.exe и ffprobe.exe в папку «ffmpeg» рядом с программой "
                             "или добавьте FFmpeg в PATH. Без него проверка работать не будет.")
 
     # ------------------------------------------------------------- settings
@@ -366,6 +379,7 @@ class MainWindow(QMainWindow):
         s.setValue("geometry", self.saveGeometry())
         if self.scanner:
             self.scanner.stop()
+        self.player.stop()
         super().closeEvent(e)
 
     # -------------------------------------------------------------- loading
@@ -530,7 +544,7 @@ class MainWindow(QMainWindow):
         if not sel:
             return
         menu = QMenu(self)
-        menu.addAction("Смотреть (ffplay)", self.watch_selected)
+        menu.addAction("Смотреть во встроенном плеере", self.watch_selected)
         menu.addAction("Открыть во VLC", self.open_vlc)
         menu.addSeparator()
         menu.addAction("Копировать ссылку", self.copy_urls)
@@ -545,21 +559,47 @@ class MainWindow(QMainWindow):
 
     def watch_selected(self) -> None:
         sel = self._selected_channels()
-        if not sel:
+        if sel:
+            self._play_channel(sel[0])
+
+    def _play_channel(self, ch: core.Channel) -> None:
+        if not self.player.isVisible():
+            self.player.show()
+            total = max(self.splitter.width(), 900)
+            self.splitter.setSizes([total - 470, 470])
+        self._playing_id = ch.id
+        r = self.model.results.get(ch.id)
+        info = ""
+        if r and r.info:
+            info = " · ".join(x for x in (r.info.resolution, r.info.quality, r.info.bitrate_text,
+                                          r.info.video_codec, r.info.audio_codec) if x)
+        self.player.play(ch.name, ch.url, info)
+
+    def _on_player_closed(self) -> None:
+        self._playing_id = -1
+
+    def _step(self, direction: int) -> None:
+        """Переход к соседнему каналу в таблице. После проверки — только по рабочим."""
+        checked = bool(self.model.results)
+        rows = []  # (строка прокси, канал)
+        for i in range(self.proxy.rowCount()):
+            src = self.proxy.mapToSource(self.proxy.index(i, 0)).row()
+            ch = self.model.channels[src]
+            r = self.model.results.get(ch.id)
+            if not checked or (r and r.status == core.WORKING):
+                rows.append((i, ch))
+        if not rows:
+            self.status_label.setText("Нет рабочих каналов в текущем списке")
             return
-        ch = sel[0]
-        if not self.tools.ffplay:
-            self.open_vlc()
-            return
-        cmd = [self.tools.ffplay, "-loglevel", "error", "-window_title", ch.name, "-x", "960", "-autoexit"]
-        opts = ch.http_options()
-        if ch.url.lower().startswith(("http://", "https://", "rtsp://")):
-            cmd += ["-user_agent", opts.get("user_agent", core.USER_AGENT)]
-        cmd.append(ch.url)
-        try:
-            subprocess.Popen(cmd, creationflags=core._CREATE_NO_WINDOW)
-        except OSError as e:
-            QMessageBox.warning(self, APP_NAME, f"Не удалось запустить ffplay:\n{e}")
+        pos = next((k for k, (_, ch) in enumerate(rows) if ch.id == self._playing_id), None)
+        if pos is None:
+            k = 0 if direction > 0 else len(rows) - 1
+        else:
+            k = (pos + direction) % len(rows)
+        row, ch = rows[k]
+        self.table.selectRow(row)
+        self.table.scrollTo(self.proxy.index(row, 0))
+        self._play_channel(ch)
 
     def open_vlc(self) -> None:
         sel = self._selected_channels()
@@ -569,7 +609,7 @@ class MainWindow(QMainWindow):
                       for k in ("ProgramFiles", "ProgramFiles(x86)")]
         vlc = next((p for p in candidates if os.path.isfile(p)), "")
         if not vlc:
-            QMessageBox.information(self, APP_NAME, "VLC не найден. Установите его или используйте «Смотреть (ffplay)».")
+            QMessageBox.information(self, APP_NAME, "VLC не найден. Установите его или используйте встроенный плеер (двойной клик по каналу).")
             return
         subprocess.Popen([vlc, sel[0].url])
 

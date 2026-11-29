@@ -97,7 +97,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             with open(self.files[self.path], "rb") as fh:
                 data = fh.read()
             self.send_response(200)
-            self.send_header("Content-Type", "video/mp2t")
+            self.send_header("Content-Type", "application/vnd.apple.mpegurl" if self.path.endswith(".m3u8") else "video/mp2t")
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
             self.wfile.write(data)

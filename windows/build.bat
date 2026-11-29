@@ -1,8 +1,8 @@
 @echo off
 chcp 65001 >nul
-rem Локальная сборка IPTV Checker. Нужны Python 3.11+ и папка ffmpeg\ с ffmpeg.exe, ffprobe.exe, ffplay.exe.
+rem Локальная сборка IPTV Checker. Нужны Python 3.11+ и папка ffmpeg\ с ffmpeg.exe и ffprobe.exe.
 if not exist ffmpeg\ffprobe.exe (
-  echo Положите ffmpeg.exe, ffprobe.exe и ffplay.exe в папку ffmpeg\ рядом с этим файлом.
+  echo Положите ffmpeg.exe и ffprobe.exe в папку ffmpeg\ рядом с этим файлом.
   echo Скачать: https://www.gyan.dev/ffmpeg/builds/ ^(ffmpeg-release-essentials.zip, папка bin^)
   pause
   exit /b 1

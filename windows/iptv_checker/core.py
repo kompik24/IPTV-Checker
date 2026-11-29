@@ -227,7 +227,6 @@ def parse_probe_json(data: dict) -> StreamInfo:
 class Tools:
     ffprobe: str = ""
     ffmpeg: str = ""
-    ffplay: str = ""
 
     @property
     def ok(self) -> bool:
@@ -235,7 +234,7 @@ class Tools:
 
 
 def locate_tools() -> Tools:
-    """Ищет ffprobe/ffmpeg/ffplay: рядом с программой, в папке ffmpeg/, затем в PATH."""
+    """Ищет ffprobe/ffmpeg: рядом с программой, в папке ffmpeg/, затем в PATH."""
     exe = ".exe" if os.name == "nt" else ""
     dirs = []
     if getattr(sys, "frozen", False):
@@ -253,7 +252,7 @@ def locate_tools() -> Tools:
                 return p
         return shutil.which(name) or ""
 
-    return Tools(find("ffprobe"), find("ffmpeg"), find("ffplay"))
+    return Tools(find("ffprobe"), find("ffmpeg"))
 
 
 # ---------------------------------------------------------------------------

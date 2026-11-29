@@ -104,6 +104,36 @@ if test_core.HAVE_FFMPEG:
     check(pump(until=lambda: win.scanner is None), "перепроверка завершилась")
     check(win.done == 10 and win.counts[core.WORKING] + win.counts[core.FAILED] == 10, f"счётчики после перепроверки: {win.counts}, done={win.done}")
 
+    # --- 3. встроенный плеер: TS по http, переход по рабочим, HLS
+    win.f_status.setCurrentIndex(0)
+    win.table.sortByColumn(0, Qt.AscendingOrder)
+    win.table.selectRow(0)
+    win.watch_selected()
+    check(win.player.isVisible(), "панель плеера открыта")
+    pump(until=lambda: win.player.player.position() > 500 or win.player._error, limit=45)
+    check(not win.player._error, "плеер без ошибок: " + win.player.status.text())
+    check(win.player.player.position() > 500, f"видео идёт: {win.player.player.position()} мс")
+    first = win._playing_id
+    win._step(1)
+    check(win._playing_id != first and win.model.results[win._playing_id].status == core.WORKING,
+          "«Далее» выбирает следующий рабочий канал")
+    win._step(-1)
+    check(win._playing_id == first, "«Назад» возвращает к предыдущему")
+    hls_dir = tempfile.mkdtemp()
+    subprocess.run([test_core.TOOLS.ffmpeg, "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=320x240:rate=25",
+                    "-f", "lavfi", "-i", "sine=frequency=440", "-t", "6", "-c:v", "libx264", "-g", "25",
+                    "-c:a", "aac", "-f", "hls", "-hls_time", "2", "-hls_playlist_type", "vod",
+                    "-hls_segment_filename", os.path.join(hls_dir, "seg%d.ts"), os.path.join(hls_dir, "index.m3u8")],
+                   check=True)
+    for fn in os.listdir(hls_dir):
+        test_core._Handler.files["/hls/" + fn] = os.path.join(hls_dir, fn)
+    win.player.play("HLS", base + "/hls/index.m3u8")
+    pump(until=lambda: win.player.player.position() > 500 or win.player._error, limit=45)
+    check(not win.player._error, "HLS без ошибок: " + win.player.status.text())
+    check(win.player.player.position() > 500, f"HLS идёт: {win.player.player.position()} мс")
+    win.player.close_panel()
+    check(not win.player.isVisible() and win._playing_id == -1, "плеер закрывается")
+
     # остановка на зависших каналах
     slow = "#EXTM3U\n" + "".join(f"#EXTINF:-1,S{i}\n{base}/slow\n" for i in range(8))
     win.set_channels(core.parse_m3u(slow), "slow.m3u")

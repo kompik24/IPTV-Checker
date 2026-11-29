@@ -47,7 +47,7 @@ jobs:
           Expand-Archive ffmpeg.zip -DestinationPath ffmpeg-download -Force
           $bin = Get-ChildItem "ffmpeg-download" -Directory | Select-Object -First 1
           New-Item -ItemType Directory -Force ffmpeg | Out-Null
-          Copy-Item "$($bin.FullName)/bin/*.exe" ffmpeg/ -Force
+          Copy-Item "$($bin.FullName)/bin/ffmpeg.exe","$($bin.FullName)/bin/ffprobe.exe" ffmpeg/ -Force
           Get-ChildItem ffmpeg
 
       # Ошибки тестов выводятся аннотацией (видно на странице запуска без скачивания логов).
@@ -79,7 +79,9 @@ jobs:
       - name: Self-test of the built exe
         run: |
           $report = Join-Path $PWD "selftest.txt"
-          Start-Process "dist/IPTVChecker/IPTVChecker.exe" -ArgumentList "--selftest", $report -Wait
+          $media = Join-Path $PWD "selftest.ts"
+          & ffmpeg/ffmpeg.exe -v error -y -f lavfi -i "testsrc=size=320x240:rate=25" -f lavfi -i "sine=frequency=440" -t 4 -c:v libx264 -c:a aac -f mpegts $media
+          Start-Process "dist/IPTVChecker/IPTVChecker.exe" -ArgumentList "--selftest", $report, $media -Wait
           $text = if (Test-Path $report) { Get-Content $report -Raw } else { "FAIL: отчёт не создан" }
           Write-Host $text
           if ($text -notmatch "^OK") {
