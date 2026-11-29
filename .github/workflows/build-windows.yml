@@ -109,3 +109,5 @@ jobs:
           path: IPTVChecker-Windows.zip
           if-no-files-found: error
           retention-days: 14
+
+# rebuild after scan patch
