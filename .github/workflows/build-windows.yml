@@ -6,6 +6,7 @@ on:
       - "IPTV_Checker_Windows_Source.zip"
       - ".github/workflows/build-windows.yml"
       - "fix_scan.py"
+      - "fix_vlc.py"
   workflow_dispatch:
 
 permissions:
@@ -75,6 +76,10 @@ jobs:
       - name: Fix responsive scanning and cancellable network checks
         shell: pwsh
         run: python fix_scan.py
+
+      - name: Add VLC path setting without changing scanner
+        shell: pwsh
+        run: python fix_vlc.py
 
       - name: Install Python dependencies
         shell: pwsh
