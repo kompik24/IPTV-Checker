@@ -15,6 +15,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material3.*
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
@@ -294,6 +296,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun EmbeddedPlayer(channel: Channel, onClose: () -> Unit) {
     val context = LocalContext.current
+    var fullscreen by remember { mutableStateOf(false) }
     val exoPlayer = remember(channel.url) {
         ExoPlayer.Builder(context).build().apply {
             setMediaItem(MediaItem.fromUri(channel.url))
@@ -310,12 +313,31 @@ private fun EmbeddedPlayer(channel: Channel, onClose: () -> Unit) {
         Column(Modifier.padding(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(channel.name, color = Color.White, modifier = Modifier.weight(1f), maxLines = 1)
+                TextButton(onClick = { fullscreen = true }) { Text("На весь экран", color = Color(0xFFFFA64D)) }
                 TextButton(onClick = onClose) { Text("Закрыть", color = Color(0xFFFFA64D)) }
             }
             AndroidView(
                 factory = { viewContext -> PlayerView(viewContext).apply { player = exoPlayer; useController = true } },
                 modifier = Modifier.fillMaxWidth().height(220.dp)
             )
+        }
+    }
+    if (fullscreen) {
+        Dialog(
+            onDismissRequest = { fullscreen = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(color = Color.Black, modifier = Modifier.fillMaxSize()) {
+                Box(Modifier.fillMaxSize()) {
+                    AndroidView(
+                        factory = { viewContext -> PlayerView(viewContext).apply { player = exoPlayer; useController = true } },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    TextButton(onClick = { fullscreen = false }, modifier = Modifier.align(Alignment.TopEnd)) {
+                        Text("Закрыть", color = Color.White)
+                    }
+                }
+            }
         }
     }
 }
