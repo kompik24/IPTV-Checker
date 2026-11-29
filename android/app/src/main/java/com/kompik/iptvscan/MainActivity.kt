@@ -4,7 +4,7 @@ import android.app.Application
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
-import android.os.Looper
+import android.os.HandlerThread
 import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -88,14 +88,12 @@ import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.android.asCoroutineDispatcher
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.yield
 import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
@@ -103,6 +101,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.resume
 
 private const val USER_AGENT = "Mozilla/5.0 (Linux; Android 13) IPTVChecker/1.1"
@@ -251,6 +250,17 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
     private var loadJob: Job? = null
     private var scanGen = 0
 
+    // ExoPlayer.release() блокирует вызывающий поток, поэтому все проверочные плееры
+    // живут на отдельном потоке — иначе «Стоп» замораживает интерфейс.
+    private val probeThread = HandlerThread("iptv-probe").apply { start() }
+    private val probeHandler = Handler(probeThread.looper)
+    private val probeDispatcher = probeHandler.asCoroutineDispatcher("iptv-probe")
+
+    override fun onCleared() {
+        super.onCleared()
+        probeThread.quitSafely()
+    }
+
     fun computeVisible(): List<Channel> {
         val q = query.trim()
         val f = filter
@@ -380,7 +390,8 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
         scanning = true
         status = "Проверка выполняется"
         val snapshot = channels
-        val gate = Semaphore(parallelism)
+        val workers = parallelism
+        val next = AtomicInteger(0)
         val startedAt = SystemClock.elapsedRealtime()
         // Поколение проверки: устаревшая (отменённая при перезагрузке плейлиста)
         // проверка не трогает состояние новой. Сравнение с Job ненадёжно: корутина
@@ -389,17 +400,22 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
         scanJob = viewModelScope.launch {
             try {
                 coroutineScope {
-                    snapshot.map { channel ->
-                        async {
-                            gate.withPermit {
-                                ensureActive()
+                    repeat(workers) {
+                        launch {
+                            while (true) {
+                                // yield: каналы без проверки (udp, rtmp…) не должны
+                                // занимать главный поток целиком.
+                                yield()
+                                val i = next.getAndIncrement()
+                                if (i >= snapshot.size) break
+                                val channel = snapshot[i]
                                 val result = withTimeoutOrNull(PROBE_TIMEOUT_MS) { probe(channel.url) }
                                     ?: ProbeResult(Outcome.UNKNOWN)
                                 ensureActive()
                                 record(channel.id, result, startedAt)
                             }
                         }
-                    }.awaitAll()
+                    }
                 }
                 status = "Проверка завершена · рабочих: $working из ${snapshot.size}"
             } catch (e: CancellationException) {
@@ -417,6 +433,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun stopScan() {
+        if (scanJob?.isActive == true) status = "Останавливаю проверку…"
         scanJob?.cancel()
     }
 
@@ -436,18 +453,20 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun probe(address: String): ProbeResult {
         val scheme = runCatching { Uri.parse(address).scheme?.lowercase() }.getOrNull()
         if (scheme !in PROBE_SCHEMES) return ProbeResult(Outcome.UNSUPPORTED)
-        return withContext(Dispatchers.Main.immediate) {
+        return withContext(probeDispatcher) {
             suspendCancellableCoroutine<ProbeResult> { continuation ->
-                val player = ExoPlayer.Builder(getApplication<Application>()).build()
+                val player = ExoPlayer.Builder(getApplication<Application>())
+                    .setLooper(probeThread.looper)
+                    .build()
                 // Проверка не должна быть слышна.
                 player.volume = 0f
                 val finished = AtomicBoolean(false)
-                val mainHandler = Handler(Looper.getMainLooper())
                 var waitingForSize = false
+                var sizeTimeout: Runnable? = null
                 lateinit var listener: Player.Listener
                 fun finish(result: Outcome, info: StreamInfo? = null) {
                     if (finished.compareAndSet(false, true)) {
-                        mainHandler.removeCallbacksAndMessages(null)
+                        sizeTimeout?.let { probeHandler.removeCallbacks(it) }
                         player.removeListener(listener)
                         player.release()
                         if (continuation.isActive) continuation.resume(ProbeResult(result, info))
@@ -460,9 +479,11 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
                         if (info.hasVideo && info.height <= 0) {
                             // Разрешение приходит чуть позже готовности: ждём до 1,5 с.
                             waitingForSize = true
-                            mainHandler.postDelayed({
+                            val timeout = Runnable {
                                 if (!finished.get()) finish(Outcome.WORKING, readInfo(player))
-                            }, 1500)
+                            }
+                            sizeTimeout = timeout
+                            probeHandler.postDelayed(timeout, 1500)
                         } else {
                             finish(Outcome.WORKING, info)
                         }
@@ -493,9 +514,14 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
                 continuation.invokeOnCancellation {
-                    if (finished.compareAndSet(false, true)) {
-                        mainHandler.removeCallbacksAndMessages(null)
-                        mainHandler.post { player.release() }
+                    // Выполняется на потоке, отменившем корутину (главный): освобождение
+                    // плеера уходит на поток проверки, UI не блокируется.
+                    probeHandler.post {
+                        if (finished.compareAndSet(false, true)) {
+                            sizeTimeout?.let { probeHandler.removeCallbacks(it) }
+                            player.removeListener(listener)
+                            player.release()
+                        }
                     }
                 }
                 try {
