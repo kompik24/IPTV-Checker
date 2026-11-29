@@ -38,6 +38,7 @@ import android.os.Looper
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import java.net.HttpURLConnection
 import java.net.URL
@@ -73,13 +74,13 @@ class MainActivity : ComponentActivity() {
             var checked by remember { mutableIntStateOf(0) }
             var working by remember { mutableIntStateOf(0) }
             var failed by remember { mutableIntStateOf(0) }
-            var unsupported by remember { mutableIntStateOf(0) }
+            var unknown by remember { mutableIntStateOf(0) }
             var results by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
 
             onPlaylistLoaded = { label, body ->
                 channels = parseM3u(body)
                 status = if (channels.isEmpty()) "Каналы не найдены" else label + " · " + channels.size + " каналов"
-                checked = 0; working = 0; failed = 0; unsupported = 0; results = emptyMap()
+                checked = 0; working = 0; failed = 0; unknown = 0; results = emptyMap()
             }
 
             MaterialTheme(colorScheme = darkColorScheme(
@@ -104,7 +105,7 @@ class MainActivity : ComponentActivity() {
                             Button(
                                 onClick = {
                                     loadFromUrl(url,
-                                        { loaded -> channels = loaded; status = "Загружено каналов: " + loaded.size; checked=0; working=0; failed=0; unsupported=0; results=emptyMap() },
+                                        { loaded -> channels = loaded; status = "Загружено каналов: " + loaded.size; checked=0; working=0; failed=0; unknown=0; results=emptyMap() },
                                         { message -> status = message })
                                 },
                                 enabled = url.startsWith("http"),
@@ -120,24 +121,24 @@ class MainActivity : ComponentActivity() {
                             StatCard("Проверено", checked.toString(), Modifier.weight(1f))
                             StatCard("Рабочие", working.toString(), Modifier.weight(1f))
                             StatCard("Ошибки", failed.toString(), Modifier.weight(1f))
-                            StatCard("Не поддерж.", unsupported.toString(), Modifier.weight(1f))
+                            StatCard("Неясно", unknown.toString(), Modifier.weight(1f))
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                             Button(
                                 onClick = {
                                     if (!checking && channels.isNotEmpty()) {
-                                        checking = true; checked=0; working=0; failed=0; unsupported=0; results=emptyMap()
+                                        checking = true; checked=0; working=0; failed=0; unknown=0; results=emptyMap()
                                         status = "Проверка выполняется"
                                         checkJob = lifecycleScope.launch {
                                             try {
                                                 for (channel in channels) {
                                                     currentCoroutineContext().ensureActive()
-                                                    val outcome = withTimeoutOrNull(18000) { probe(channel.url) } ?: "ТАЙМ-АУТ"
+                                                    val outcome = withTimeoutOrNull(35000) { probe(channel.url) } ?: "НЕ УДАЛОСЬ ПРОВЕРИТЬ"
                                                     results = results + (channel.url to outcome)
                                                     checked++
                                                     when (outcome) {
                                                         "РАБОТАЕТ" -> working++
-                                                        "НЕ ПОДДЕРЖИВАЕТСЯ" -> unsupported++
+                                                        "НЕ ПОДДЕРЖИВАЕТСЯ", "НЕ УДАЛОСЬ ПРОВЕРИТЬ" -> unknown++
                                                         else -> failed++
                                                     }
                                                 }
@@ -175,7 +176,7 @@ class MainActivity : ComponentActivity() {
                                             Text(channel.name, color = Color.White, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
                                             if (result != null) Text(result, color = when (result) {
                                                 "РАБОТАЕТ" -> Color(0xFF6DD58C)
-                                                "НЕ ПОДДЕРЖИВАЕТСЯ" -> Color(0xFFFFB15C)
+                                                "НЕ ПОДДЕРЖИВАЕТСЯ", "НЕ УДАЛОСЬ ПРОВЕРИТЬ" -> Color(0xFFFFB15C)
                                                 else -> Color(0xFFFF6B6B)
                                             }, fontSize = 11.sp)
                                         }
@@ -228,7 +229,21 @@ class MainActivity : ComponentActivity() {
                         if (playbackState == Player.STATE_READY) finish("РАБОТАЕТ")
                     }
                     override fun onPlayerError(error: PlaybackException) {
-                        finish("НЕ РАБОТАЕТ")
+                        val causes = generateSequence<Throwable>(error) { it.cause }.toList()
+                        val httpCode = causes.filterIsInstance<HttpDataSource.InvalidResponseCodeException>()
+                            .firstOrNull()?.responseCode
+                        val temporaryNetworkError = causes.any {
+                            it is java.net.SocketTimeoutException ||
+                            it is java.net.UnknownHostException ||
+                            it is java.net.ConnectException
+                        }
+                        if (httpCode in listOf(401, 403, 404, 410)) {
+                            finish("НЕ РАБОТАЕТ")
+                        } else if (temporaryNetworkError || httpCode == null) {
+                            finish("НЕ УДАЛОСЬ ПРОВЕРИТЬ")
+                        } else {
+                            finish("НЕ РАБОТАЕТ")
+                        }
                     }
                 }
                 continuation.invokeOnCancellation {
