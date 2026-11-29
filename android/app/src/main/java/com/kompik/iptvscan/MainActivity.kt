@@ -73,6 +73,7 @@ class MainActivity : ComponentActivity() {
             var checked by remember { mutableIntStateOf(0) }
             var working by remember { mutableIntStateOf(0) }
             var failed by remember { mutableIntStateOf(0) }
+            var unsupported by remember { mutableIntStateOf(0) }
             var results by remember { mutableStateOf<Map<String, String>>(emptyMap()) }\n            var unsupported by remember { mutableIntStateOf(0) }
 
             onPlaylistLoaded = { label, body ->
@@ -124,16 +125,20 @@ class MainActivity : ComponentActivity() {
                             Button(
                                 onClick = {
                                     if (!checking && channels.isNotEmpty()) {
-                                        checking = true; checked=0; working=0; failed=0; results=emptyMap()
+                                        checking = true; checked=0; working=0; failed=0; unsupported=0; results=emptyMap()
                                         status = "Проверка выполняется"
                                         checkJob = lifecycleScope.launch {
                                             try {
                                                 for (channel in channels) {
                                                     currentCoroutineContext().ensureActive()
-                                                    val ok = probe(channel.url)
-                                                    results = results + (channel.url to ok)
+                                                    val outcome = withTimeoutOrNull(18000) { probe(channel.url) } ?: "ТАЙМ-АУТ"
+                                                    results = results + (channel.url to outcome)
                                                     checked++
-                                                    if (ok) working++ else failed++
+                                                    when (outcome) {
+                                                        "РАБОТАЕТ" -> working++
+                                                        "НЕ ПОДДЕРЖИВАЕТСЯ" -> unsupported++
+                                                        else -> failed++
+                                                    }
                                                 }
                                                 status = "Проверка завершена"
                                             } catch (_: CancellationException) {
