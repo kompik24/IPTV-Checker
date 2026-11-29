@@ -98,10 +98,9 @@ replacement = '''    def start_check(self):
         self._check_workers = min(self.threads.value(), 8)
         self.progress.setRange(0, len(self.channels))
         self.progress.setValue(0)
-        for i in range(len(self.channels)):
-            self.table.setItem(i,2,QTableWidgetItem("Проверяется…"))
-            self.table.setItem(i,3,QTableWidgetItem("Подключение к потоку"))
-            self.table.setItem(i,4,QTableWidgetItem("—")); self.table.setItem(i,5,QTableWidgetItem("—"))
+        # Do not touch every table row here: playlists can contain tens of thousands
+        # of entries, and mass QTableWidget updates freeze the GUI at scan start.
+        self.statusBar().showMessage(f"Проверка запущена · каналов: {len(self._check_channels)}")
         self.start_btn.setEnabled(False); self.stop_btn.setEnabled(True); self.open_btn.setEnabled(False)
         threading.Thread(target=self.run_checks, daemon=True).start()
 
@@ -110,27 +109,36 @@ replacement = '''    def start_check(self):
         total = len(channels)
         done = 0
         pool = ThreadPoolExecutor(max_workers=self._check_workers)
-        futures = {
-            pool.submit(
-                check_channel, ch, self.ffmpeg, self.ffprobe,
-                self._check_playback, self._check_timeout, self.cancel_event
-            ): i for i, ch in enumerate(channels)
-        }
         try:
-            for future in as_completed(futures):
+            # Keep only a small batch of futures queued at once. This limits
+            # memory use for very large playlists and makes cancellation prompt.
+            batch_size = max(self._check_workers * 4, 16)
+            for offset in range(0, total, batch_size):
                 if self.cancel_event.is_set():
                     break
-                i = futures[future]
-                try:
-                    status, detail, resolution, elapsed = future.result()
-                except Exception as e:
-                    status, detail, resolution, elapsed = "Ошибка", str(e)[:220], "", 0
-                self.signals.result.emit(i, status, detail, resolution, elapsed)
-                done += 1
-                self.signals.progress.emit(done, total)
+                batch = channels[offset:offset + batch_size]
+                futures = {
+                    pool.submit(
+                        check_channel, ch, self.ffmpeg, self.ffprobe,
+                        self._check_playback, self._check_timeout, self.cancel_event
+                    ): offset + j for j, ch in enumerate(batch)
+                }
+                for future in as_completed(futures):
+                    if self.cancel_event.is_set():
+                        for pending in futures:
+                            pending.cancel()
+                        break
+                    i = futures[future]
+                    try:
+                        status, detail, resolution, elapsed = future.result()
+                    except Exception as e:
+                        status, detail, resolution, elapsed = "Ошибка", str(e)[:220], "", 0
+                    self.signals.result.emit(i, status, detail, resolution, elapsed)
+                    done += 1
+                    self.signals.progress.emit(done, total)
+                if self.cancel_event.is_set():
+                    break
         finally:
-            for future in futures:
-                future.cancel()
             # This runs on the worker thread, not the GUI thread. Active FFmpeg
             # processes observe cancel_event and are killed by run_cmd promptly.
             pool.shutdown(wait=True, cancel_futures=True)
