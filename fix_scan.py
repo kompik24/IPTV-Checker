@@ -140,17 +140,18 @@ replacement = '''    def start_check(self):
 s = s[:start] + replacement + s[end:]
 
 # Make completion text accurately distinguish a user-cancelled partial scan.
-old = '''    def on_finished(self):
-        self.start_btn.setEnabled(bool(self.channels)); self.stop_btn.setEnabled(False); self.open_btn.setEnabled(True)
-        self.statusBar().showMessage(f"Проверка завершена. Результатов: {len(self.results)} из {len(self.channels)}")'''
-new = '''    def on_finished(self):
+start = s.index("    @Slot()\\n    def on_finished(self):")
+end = s.index("    def stop_check(self):", start)
+replacement = '''    @Slot()
+    def on_finished(self):
         self.start_btn.setEnabled(bool(self.channels)); self.stop_btn.setEnabled(False); self.open_btn.setEnabled(True)
         if self.cancel_event.is_set():
             self.statusBar().showMessage(f"Проверка остановлена. Сохранено результатов: {len(self.results)} из {len(self.channels)}")
         else:
-            self.statusBar().showMessage(f"Проверка завершена. Результатов: {len(self.results)} из {len(self.channels)}")'''
-assert old in s, "on_finished block not found"
-s = s.replace(old, new, 1)
+            self.statusBar().showMessage(f"Проверка завершена. Результатов: {len(self.results)} из {len(self.channels)}")
+
+'''
+s = s[:start] + replacement + s[end:]
 
 p.write_text(s, encoding="utf-8")
 print("Responsive scan and cancellation patch applied")
