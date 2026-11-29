@@ -16,6 +16,8 @@ import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -45,6 +47,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.PlayerView
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.atomic.AtomicBoolean
@@ -82,6 +85,7 @@ class MainActivity : ComponentActivity() {
             var unknown by remember { mutableIntStateOf(0) }
             var results by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
             var parallelism by remember { mutableIntStateOf(8) }
+            var selectedChannel by remember { mutableStateOf<Channel?>(null) }
 
             onPlaylistLoaded = { label, body ->
                 channels = parseM3u(body)
@@ -183,6 +187,7 @@ class MainActivity : ComponentActivity() {
                             progress = { if (channels.isEmpty()) 0f else checked.toFloat()/channels.size },
                             modifier = Modifier.fillMaxWidth()
                         )
+                        selectedChannel?.let { channel -> EmbeddedPlayer(channel = channel, onClose = { selectedChannel = null }) }
                         LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             items(channels) { channel ->
                                 val result = results[channel.url]
@@ -202,6 +207,7 @@ class MainActivity : ComponentActivity() {
                                         }
                                         if (channel.group.isNotBlank()) Text(channel.group, color = Color(0xFFFFA64D), fontSize = 12.sp)
                                         Text(channel.url, color = Color.Gray, fontSize = 11.sp, maxLines = 1)
+                                        if (result == "РАБОТАЕТ") TextButton(onClick = { selectedChannel = channel }) { Text("Смотреть", color = Color(0xFFFFA64D)) }
                                     }
                                 }
                             }
@@ -280,6 +286,36 @@ class MainActivity : ComponentActivity() {
                     finish("НЕ РАБОТАЕТ")
                 }
             }
+        }
+    }
+}
+
+
+@Composable
+private fun EmbeddedPlayer(channel: Channel, onClose: () -> Unit) {
+    val context = LocalContext.current
+    val player = remember(channel.url) {
+        ExoPlayer.Builder(context).build().apply {
+            setMediaItem(MediaItem.fromUri(channel.url))
+            prepare()
+            playWhenReady = true
+        }
+    }
+    DisposableEffect(player) { onDispose { player.release() } }
+    Card(
+        colors = CardDefaults.cardColors(containerColor = Color(0xFF202630)),
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(Modifier.padding(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(channel.name, color = Color.White, modifier = Modifier.weight(1f), maxLines = 1)
+                TextButton(onClick = onClose) { Text("Закрыть", color = Color(0xFFFFA64D)) }
+            }
+            AndroidView(
+                factory = { viewContext -> PlayerView(viewContext).apply { player = player; useController = true } },
+                modifier = Modifier.fillMaxWidth().height(220.dp)
+            )
         }
     }
 }
