@@ -1,17 +1,10 @@
 # IPTV Checker
 
-Windows-приложение для проверки IPTV-плейлистов M3U/M3U8.
+Проверка IPTV-плейлистов M3U/M3U8 на Windows и Android.
 
-## Возможности
-- загрузка M3U/M3U8;
-- параллельная проверка доступности каналов;
-- проверка аудио/видеодорожек через FFprobe;
-- короткое декодирование потока через FFmpeg;
-- отображение статуса, диагностики, разрешения и времени ответа;
-- экспорт отчёта в CSV;
-- открытие выбранного канала во внешнем VLC.
+| Платформа | Папка | Скачать |
+|-----------|-------|---------|
+| Windows 10/11 | [`windows/`](windows) | [IPTV-Checker-Windows.zip](https://github.com/kompik24/IPTV-Checker/releases/download/windows-latest/IPTV-Checker-Windows.zip) |
+| Android 7+ | [`android/`](android) | [IPTV-Checker.apk](https://github.com/kompik24/IPTV-Checker/releases/download/android-latest/IPTV-Checker.apk) |
 
-## Сборка Windows
-Загрузите файл `IPTV_Checker_Windows_Source.zip` в корень репозитория. GitHub Actions автоматически соберёт Windows-версию. Готовый ZIP появится во вкладке **Actions → выбранный запуск → Artifacts**.
-
-Сборка включает FFmpeg из публичного essentials-пакета Gyan.dev.
+Обе версии собираются автоматически в GitHub Actions и публикуются в Releases (`windows-latest`, `android-latest`).

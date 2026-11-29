@@ -3,116 +3,109 @@ name: Build IPTV Checker for Windows
 on:
   push:
     paths:
-      - "IPTV_Checker_Windows_Source.zip"
+      - "windows/**"
       - ".github/workflows/build-windows.yml"
-      - "fix_scan.py"
-      - "fix_player.py"
+  pull_request:
+    paths:
+      - "windows/**"
+      - ".github/workflows/build-windows.yml"
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
     runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: windows
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
 
-      - name: Extract source archive
-        shell: pwsh
-        run: |
-          if (!(Test-Path "IPTV_Checker_Windows_Source.zip")) {
-            throw "Upload IPTV_Checker_Windows_Source.zip to the repository root first."
-          }
-          Expand-Archive -Path "IPTV_Checker_Windows_Source.zip" -DestinationPath "source" -Force
-
-      - name: Upload source for diagnosis
-        uses: actions/upload-artifact@v4
-        with:
-          name: IPTVChecker-source-diagnostic
-          path: source/IPTV_Checker_Windows/iptv_checker/main.py
-          if-no-files-found: error
-
-      - name: Enhance progress indicator
-        shell: pwsh
-        run: |
-          @'
-          from pathlib import Path
-          p = Path("source/IPTV_Checker_Windows/iptv_checker/main.py")
-          s = p.read_text(encoding="utf-8")
-          nl = chr(10)
-          replacements = [
-              ("QProgressBar { background:#30363c; border:0; border-radius:5px; text-align:center; height:16px; }",
-               "QProgressBar { background:#30363c; border:1px solid #59616a; border-radius:7px; text-align:center; height:24px; color:#ffffff; font-weight:700; }"),
-              ("QProgressBar::chunk { background:#f28c18; border-radius:5px; }",
-               "QProgressBar::chunk { background:#f28c18; border-radius:6px; }"),
-              ("self.progress = QProgressBar(); self.progress.setValue(0)",
-               "self.progress = QProgressBar(); self.progress.setRange(0, 100); self.progress.setValue(0)" + nl + '        self.progress.setFormat("Ожидание проверки")' + nl + "        self.progress.setMinimumHeight(26)"),
-              ("self.progress.setMaximum(len(self.channels)); self.progress.setValue(0)",
-               "self.progress.setRange(0, len(self.channels)); self.progress.setValue(0)" + nl + '        self.progress.setFormat("Проверено 0 из %m · 0%")'),
-              ("self.progress.setValue(done)",
-               "self.progress.setValue(done)" + nl + '        self.progress.setFormat(f"Проверено {done} из {total} · {round(done / total * 100)}%")'),
-              ('self.statusBar().showMessage(f"Проверено: {done} из {total}")',
-               'self.statusBar().showMessage(f"Проверено: {done} из {total} ({round(done / total * 100)}%)")'),
-              ('self.statusBar().showMessage(f"Проверка завершена. Результатов: {len(self.results)} из {len(self.channels)}")',
-               'self.progress.setFormat(f"Проверка завершена · {len(self.results)} из {len(self.channels)} · 100%")' + nl + '        self.statusBar().showMessage(f"Проверка завершена. Результатов: {len(self.results)} из {len(self.channels)}")')
-          ]
-          for old, new in replacements:
-              if old not in s:
-                  raise SystemExit(f"Не найден ожидаемый фрагмент: {old[:70]}")
-              s = s.replace(old, new, 1)
-          p.write_text(s, encoding="utf-8")
-          '@ | Set-Content -Encoding utf8 patch_progress.py
-          python patch_progress.py
-
-
-
-      - name: Fix responsive scanning and cancellable network checks
-        shell: pwsh
-        run: python fix_scan.py
-
-      - name: Add embedded player without changing scanner
-        shell: pwsh
-        run: python fix_player.py
-
-      - name: Install Python dependencies
-        shell: pwsh
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install PySide6 pyinstaller
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt pyinstaller
 
       - name: Download FFmpeg
-        shell: pwsh
         run: |
-          Invoke-WebRequest "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip" -OutFile ffmpeg.zip
+          $ok = $false
+          foreach ($i in 1..3) {
+            try {
+              Invoke-WebRequest "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip" -OutFile ffmpeg.zip
+              $ok = $true; break
+            } catch { Write-Host "Попытка $i не удалась: $_"; Start-Sleep -Seconds 10 }
+          }
+          if (-not $ok) { throw "Не удалось скачать FFmpeg" }
           Expand-Archive ffmpeg.zip -DestinationPath ffmpeg-download -Force
           $bin = Get-ChildItem "ffmpeg-download" -Directory | Select-Object -First 1
-          New-Item -ItemType Directory -Force "source/IPTV_Checker_Windows/ffmpeg" | Out-Null
-          Copy-Item "$($bin.FullName)/bin/*" "source/IPTV_Checker_Windows/ffmpeg/" -Force
+          New-Item -ItemType Directory -Force ffmpeg | Out-Null
+          Copy-Item "$($bin.FullName)/bin/*.exe" ffmpeg/ -Force
+          Get-ChildItem ffmpeg
+
+      # Ошибки тестов выводятся аннотацией (видно на странице запуска без скачивания логов).
+      - name: Unit tests
+        run: |
+          $out = (python -m unittest discover -s tests 2>&1 | Out-String)
+          Write-Host $out
+          if ($LASTEXITCODE -ne 0) {
+            $tail = $out.Substring([Math]::Max(0, $out.Length - 3500)).Replace('%','%25').Replace("`r","").Replace("`n",'%0A')
+            Write-Host "::error title=Unit tests failed::$tail"
+            exit 1
+          }
+
+      - name: GUI smoke test (offscreen)
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          $out = (python tests/smoke_gui.py 2>&1 | Out-String)
+          Write-Host $out
+          if ($LASTEXITCODE -ne 0 -or $out -notmatch "SMOKE OK") {
+            $tail = $out.Substring([Math]::Max(0, $out.Length - 3500)).Replace('%','%25').Replace("`r","").Replace("`n",'%0A')
+            Write-Host "::error title=GUI smoke test failed::$tail"
+            exit 1
+          }
 
       - name: Build application
-        shell: pwsh
-        run: |
-          Set-Location "source/IPTV_Checker_Windows"
-          python -m PyInstaller --noconfirm --clean --windowed --onedir --name IPTVChecker --collect-all PySide6.QtMultimedia --collect-all PySide6.QtMultimediaWidgets --add-data "ffmpeg;ffmpeg" iptv_checker/main.py
+        run: python -m PyInstaller --noconfirm --clean --windowed --onedir --name IPTVChecker --add-data "ffmpeg;ffmpeg" run_app.py
 
-      - name: Package Windows build
-        shell: pwsh
+      - name: Self-test of the built exe
         run: |
-          Compress-Archive -Path "source/IPTV_Checker_Windows/dist/IPTVChecker/*" -DestinationPath "IPTVChecker-Windows.zip" -Force
+          $report = Join-Path $PWD "selftest.txt"
+          Start-Process "dist/IPTVChecker/IPTVChecker.exe" -ArgumentList "--selftest", $report -Wait
+          $text = if (Test-Path $report) { Get-Content $report -Raw } else { "FAIL: отчёт не создан" }
+          Write-Host $text
+          if ($text -notmatch "^OK") {
+            $tail = $text.Replace('%','%25').Replace("`r","").Replace("`n",'%0A')
+            Write-Host "::error title=Built exe self-test failed::$tail"
+            exit 1
+          }
 
-      - name: Upload build artifact
+      - name: Package
+        run: |
+          Copy-Item README.md dist/IPTVChecker/README.md
+          Compress-Archive -Path "dist/IPTVChecker" -DestinationPath "IPTV-Checker-Windows.zip" -Force
+          (Get-Item IPTV-Checker-Windows.zip).Length
+
+      - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: IPTVChecker-Windows
-          path: IPTVChecker-Windows.zip
+          path: windows/IPTV-Checker-Windows.zip
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 30
 
-# rebuild with embedded Qt Multimedia player
+      - name: Publish to GitHub Release
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view windows-latest 2>$null | Out-Null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create windows-latest --prerelease --title "Windows: последняя сборка" --notes "Автоматическая сборка. Распакуйте архив и запустите IPTVChecker.exe." --target $env:GITHUB_SHA
+          }
+          gh release upload windows-latest IPTV-Checker-Windows.zip --clobber
