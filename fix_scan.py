@@ -161,41 +161,5 @@ replacement = '''    @Slot()
 '''
 s = s[:start] + replacement + s[end:]
 
-# Add a live throughput indicator without touching scan execution.
-progress_start = s.index("    def start_check(self):")
-progress_end = s.index("    def run_checks(self):", progress_start)
-start_block = s[progress_start:progress_end]
-if "self._scan_started = time.monotonic()" not in start_block:
-    start_block = start_block.replace(
-        "        self.cancel_event.clear()",
-        "        self._scan_started = time.monotonic()\n        self.cancel_event.clear()",
-        1
-    )
-    s = s[:progress_start] + start_block + s[progress_end:]
-
-progress_start = s.index("    def start_check(self):")
-progress_end = s.index("    def run_checks(self):", progress_start)
-start_block = s[progress_start:progress_end]
-if "self._scan_started = time.monotonic()" not in start_block:
-    start_block = start_block.replace(
-        "        self.cancel_event.clear()",
-        "        self._scan_started = time.monotonic()\\n        self.cancel_event.clear()",
-        1
-    )
-    s = s[:progress_start] + start_block + s[progress_end:]
-
-progress_start = s.index("    @Slot(int,int)\\n    def on_progress(self,done,total):")
-progress_end = s.index("    @Slot()\\n    def on_finished(self):", progress_start)
-new_progress = '''    @Slot(int,int)
-    def on_progress(self,done,total):
-        self.progress.setValue(done)
-        elapsed = max(time.monotonic() - getattr(self, "_scan_started", time.monotonic()), 0.1)
-        speed = done / elapsed
-        percent = round(done / total * 100) if total else 0
-        self.statusBar().showMessage(f"Проверено: {done} из {total} · {percent}% · {speed:.1f} канал/с")
-
-'''
-s = s[:progress_start] + new_progress + s[progress_end:]
-
 p.write_text(s, encoding="utf-8")
 print("Responsive scan and cancellation patch applied")
