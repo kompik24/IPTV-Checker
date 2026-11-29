@@ -9,6 +9,8 @@ on:
     paths:
       - "android/**"
       - ".github/workflows/build-android.yml"
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -54,3 +56,16 @@ jobs:
           path: android/app/build/outputs/apk/release/*.apk
           if-no-files-found: error
           retention-days: 30
+      - name: Publish APKs to GitHub Release
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp android/app/build/outputs/apk/release/app-release.apk IPTV-Checker.apk
+          cp android/app/build/outputs/apk/debug/app-debug.apk IPTV-Checker-debug.apk
+          gh release view android-latest >/dev/null 2>&1 || \
+            gh release create android-latest --prerelease \
+              --title "Android: последняя сборка" \
+              --notes "Автоматическая сборка. IPTV-Checker.apk — release, IPTV-Checker-debug.apk — запасной вариант." \
+              --target "$GITHUB_SHA"
+          gh release upload android-latest IPTV-Checker.apk IPTV-Checker-debug.apk --clobber
