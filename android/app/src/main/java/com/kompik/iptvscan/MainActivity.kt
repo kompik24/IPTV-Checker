@@ -25,6 +25,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
@@ -76,6 +81,7 @@ class MainActivity : ComponentActivity() {
             var failed by remember { mutableIntStateOf(0) }
             var unknown by remember { mutableIntStateOf(0) }
             var results by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+            var parallelism by remember { mutableIntStateOf(8) }
 
             onPlaylistLoaded = { label, body ->
                 channels = parseM3u(body)
@@ -116,6 +122,10 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                         Text(status, color = Color(0xFFB8C0CC))
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text("Одновременно: $parallelism", color = Color.LightGray)
+                            Slider(value = parallelism.toFloat(), onValueChange = { parallelism = it.toInt().coerceIn(1, 20) }, valueRange = 1f..20f, steps = 18, modifier = Modifier.weight(1f), enabled = !checking)
+                        }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             StatCard("Всего", channels.size.toString(), Modifier.weight(1f))
                             StatCard("Проверено", checked.toString(), Modifier.weight(1f))
@@ -131,16 +141,26 @@ class MainActivity : ComponentActivity() {
                                         status = "Проверка выполняется"
                                         checkJob = lifecycleScope.launch {
                                             try {
-                                                for (channel in channels) {
-                                                    currentCoroutineContext().ensureActive()
-                                                    val outcome = withTimeoutOrNull(35000) { probe(channel.url) } ?: "НЕ УДАЛОСЬ ПРОВЕРИТЬ"
-                                                    results = results + (channel.url to outcome)
-                                                    checked++
-                                                    when (outcome) {
-                                                        "РАБОТАЕТ" -> working++
-                                                        "НЕ ПОДДЕРЖИВАЕТСЯ", "НЕ УДАЛОСЬ ПРОВЕРИТЬ" -> unknown++
-                                                        else -> failed++
-                                                    }
+                                                val snapshot = channels.toList()
+                                                val gate = Semaphore(parallelism)
+                                                coroutineScope {
+                                                    snapshot.map { channel ->
+                                                        async(Dispatchers.Default) {
+                                                            gate.withPermit {
+                                                                currentCoroutineContext().ensureActive()
+                                                                val outcome = withTimeoutOrNull(12000) { probe(channel.url) } ?: "НЕ УДАЛОСЬ ПРОВЕРИТЬ"
+                                                                withContext(Dispatchers.Main) {
+                                                                    results = results + (channel.url to outcome)
+                                                                    checked++
+                                                                    when (outcome) {
+                                                                        "РАБОТАЕТ" -> working++
+                                                                        "НЕ ПОДДЕРЖИВАЕТСЯ", "НЕ УДАЛОСЬ ПРОВЕРИТЬ" -> unknown++
+                                                                        else -> failed++
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }.awaitAll()
                                                 }
                                                 status = "Проверка завершена"
                                             } catch (_: CancellationException) {
