@@ -129,6 +129,18 @@ public class MainActivity extends Activity {
         adapter = new ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, new ArrayList<>());
         list.setAdapter(adapter);
         list.setOnItemClickListener((parent, view, position, id) -> play(visible.get(position)));
+        list.setOnItemLongClickListener((parent, view, position, id) -> {
+            Channel selected = visible.get(position);
+            if (favorites.contains(selected.url)) {
+                favorites.remove(selected.url);
+                toast("Удалено из избранного");
+            } else {
+                favorites.add(selected.url);
+                toast("Добавлено в избранное");
+            }
+            filter();
+            return true;
+        });
         root.addView(list, new LinearLayout.LayoutParams(-1, 0, 1));
         setContentView(root);
     }
