@@ -30,16 +30,28 @@ public final class AceStreamBridge {
         if (id.isEmpty()) { callback.onError("Не удалось определить ID Ace Stream в ссылке"); return; }
 
         Intent launch = null;
+        Uri streamUri = Uri.parse(source);
         for (String packageName : PACKAGES) {
-            launch = context.getPackageManager().getLaunchIntentForPackage(packageName);
-            if (launch != null) break;
+            Intent viewIntent = new Intent(Intent.ACTION_VIEW, streamUri);
+            viewIntent.setPackage(packageName);
+            if (viewIntent.resolveActivity(context.getPackageManager()) != null) {
+                launch = viewIntent;
+                break;
+            }
+            Intent packageLaunch = context.getPackageManager().getLaunchIntentForPackage(packageName);
+            if (launch == null && packageLaunch != null) launch = packageLaunch;
         }
         if (launch == null) {
             callback.onError("Не найден Ace Stream Engine. Установите Ace Stream Engine или Ace Stream Media и повторите.");
             return;
         }
         launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        context.startActivity(launch);
+        try {
+            context.startActivity(launch);
+        } catch (Exception e) {
+            callback.onError("Не удалось запустить Ace Stream: " + e.getMessage());
+            return;
+        }
 
         final String contentId = id;
         ExecutorService executor = Executors.newSingleThreadExecutor();
