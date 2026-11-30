@@ -10,6 +10,7 @@
     </queries>
     <application
         android:allowBackup="false"
+        android:icon="@drawable/ic_player"
         android:label="IPTV Player"
         android:theme="@android:style/Theme.Material.NoActionBar"
         android:usesCleartextTraffic="true">
