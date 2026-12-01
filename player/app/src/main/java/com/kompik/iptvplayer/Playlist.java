@@ -9,6 +9,8 @@ final class Playlist {
     /** Каналы, видимые в списке (с учётом поиска и группы); по ним переключается плеер. */
     static List<Channel> queue = new ArrayList<>();
     static int pos = 0;
+    /** Телепрограмма (null, пока не загружена). */
+    static volatile Epg epg;
 
     private Playlist() {}
 }

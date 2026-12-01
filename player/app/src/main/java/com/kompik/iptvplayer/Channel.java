@@ -9,6 +9,7 @@ final class Channel {
     final String group;
     final String userAgent;   // из #EXTVLCOPT:http-user-agent, может быть null
     final String referrer;    // из #EXTVLCOPT:http-referrer, может быть null
+    String tvgId = "";        // tvg-id для телепрограммы
     final String searchKey;   // имя + группа в нижнем регистре, для быстрого поиска
 
     Channel(String name, String url, String group, String userAgent, String referrer) {
