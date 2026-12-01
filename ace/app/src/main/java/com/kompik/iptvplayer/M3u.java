@@ -13,6 +13,8 @@ import java.util.regex.Pattern;
 final class M3u {
     private static final Pattern GROUP = Pattern.compile("group-title=\"([^\"]*)\"", Pattern.CASE_INSENSITIVE);
     private static final Pattern TVG_NAME = Pattern.compile("tvg-name=\"([^\"]*)\"", Pattern.CASE_INSENSITIVE);
+    private static final Pattern TVG_ID = Pattern.compile("tvg-id=\"([^\"]*)\"", Pattern.CASE_INSENSITIVE);
+    private static final Pattern EPG_URL = Pattern.compile("(?:url-tvg|x-tvg-url)=\"([^\"]*)\"", Pattern.CASE_INSENSITIVE);
     private static final Pattern URL = Pattern.compile("https?://[^\\s\"'<>]+", Pattern.CASE_INSENSITIVE);
 
     private M3u() {}
@@ -28,7 +30,7 @@ final class M3u {
         ArrayList<Channel> out = new ArrayList<>();
         if (text == null) return out;
         if (text.startsWith("﻿")) text = text.substring(1);
-        String name = "", group = "", extgrp = "", ua = null, ref = null;
+        String name = "", group = "", extgrp = "", tvgId = "", ua = null, ref = null;
         int start = 0, len = text.length();
         while (start <= len) {
             int end = text.indexOf('\n', start);
@@ -43,6 +45,8 @@ final class M3u {
                 Matcher g = GROUP.matcher(line);
                 group = g.find() ? g.group(1).trim() : "";
                 if (group.isEmpty()) group = extgrp;   // #EXTGRP мог стоять перед #EXTINF
+                Matcher id = TVG_ID.matcher(line);
+                tvgId = id.find() ? id.group(1).trim() : "";
                 if (name.isEmpty()) {
                     Matcher t = TVG_NAME.matcher(line);
                     if (t.find()) name = t.group(1).trim();
@@ -67,7 +71,10 @@ final class M3u {
                     if (Ace.isAce(line)) name = "Ace " + name.substring(0, Math.min(8, name.length()));
                     if (name.isEmpty()) name = "Без названия";
                 }
-                out.add(new Channel(name, line, group, ua, ref));
+                Channel ch = new Channel(name, line, group, ua, ref);
+                ch.tvgId = tvgId;
+                out.add(ch);
+                tvgId = "";
                 name = "";
                 group = "";
                 extgrp = "";
@@ -76,6 +83,19 @@ final class M3u {
             }
         }
         return out;
+    }
+
+    /** Адрес телепрограммы из заголовка #EXTM3U (url-tvg / x-tvg-url) или null; берётся первый из списка. */
+    static String epgUrl(String text) {
+        if (text == null) return null;
+        int nl = text.indexOf('\n');
+        String head = nl < 0 ? text : text.substring(0, nl);
+        Matcher m = EPG_URL.matcher(head);
+        if (!m.find()) return null;
+        String v = m.group(1).trim();
+        int comma = v.indexOf(',');
+        if (comma > 0) v = v.substring(0, comma).trim();
+        return v.isEmpty() ? null : v;
     }
 
     /** UTF-8; если байты не UTF-8 — windows-1251 (частый случай для русских плейлистов). */

@@ -7,12 +7,12 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.StateListDrawable;
 import android.net.Uri;
 import android.os.Bundle;
-import android.text.Editable;
 import android.text.InputType;
 import android.text.TextUtils;
-import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -35,6 +35,8 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
+import java.text.SimpleDateFormat;
+import java.util.Date;
 import java.util.Locale;
 import java.util.Set;
 import java.util.TreeSet;
@@ -46,16 +48,19 @@ public class MainActivity extends Activity {
     private static final int REQ_FILE = 1;
     private static final int BG = 0xFF111318, FG = 0xFFFFFFFF, MUTED = 0xFF8A94A3, ACCENT = 0xFFFF8A24;
     private static final String CACHE = "playlist.m3u";
+    private static final String EPG_CACHE = "epg.xml";
 
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private SharedPreferences prefs;
     private Set<String> favs = new HashSet<>();
 
-    private EditText urlBox, searchBox;
     private TextView statusView;
     private ListView listView;
-    private Button groupButton;
     private ChannelAdapter adapter;
+    private String query = "";          // поиск (вводится из меню)
+    private String headerEpg;           // адрес телепрограммы из заголовка плейлиста
+    private boolean autoResume;         // при запуске открыть последний канал
+    private final SimpleDateFormat hm = new SimpleDateFormat("HH:mm", Locale.ROOT);
 
     private List<Channel> shown = new ArrayList<>();
     private String group = null;        // null — все группы
@@ -68,8 +73,13 @@ public class MainActivity extends Activity {
         prefs = getSharedPreferences("p", MODE_PRIVATE);
         favs = new HashSet<>(prefs.getStringSet("fav", new HashSet<String>()));
         buildUi();
-        urlBox.setText(prefs.getString("url", ""));
-        if (!handleIntent(getIntent())) loadCache();
+        boolean fromIntent = handleIntent(getIntent());
+        if (!fromIntent) {
+            autoResume = state == null;   // не повторять после поворота экрана
+            loadCache();
+        }
+        String epgUrl = prefs.getString("epg", "");
+        if (!epgUrl.isEmpty()) loadEpg(epgUrl, false);
     }
 
     @Override
@@ -111,38 +121,22 @@ public class MainActivity extends Activity {
             return insets;
         });
 
-        LinearLayout row1 = row();
-        urlBox = edit("Ссылка на плейлист M3U / M3U8");
-        urlBox.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        urlBox.setImeOptions(EditorInfo.IME_ACTION_GO);
-        urlBox.setOnEditorActionListener((v, action, e) -> {
-            loadUrl(urlBox.getText().toString());
-            return true;
-        });
-        Button load = button("Загрузить", v -> loadUrl(urlBox.getText().toString()));
-        row1.addView(urlBox, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        row1.addView(load);
-
-        LinearLayout row2 = row();
-        searchBox = edit("Поиск");
-        searchBox.setInputType(InputType.TYPE_CLASS_TEXT);
-        searchBox.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
-        searchBox.addTextChangedListener(new TextWatcher() {
-            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
-            @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
-            @Override public void afterTextChanged(Editable s) { refilter(); }
-        });
-        groupButton = button("Группы", v -> chooseGroup());
-        Button file = button("Файл", v -> pickFile());
-        row2.addView(searchBox, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        row2.addView(groupButton);
-        row2.addView(file);
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setPadding(dp(14), dp(8), dp(10), dp(4));
+        TextView name = new TextView(this);
+        name.setText("IPTV Lite Ace");
+        name.setTextColor(FG);
+        name.setTextSize(20);
+        bar.addView(name, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        bar.addView(button("☰  Меню", v -> showMenu()));
 
         statusView = new TextView(this);
         statusView.setTextColor(MUTED);
         statusView.setTextSize(12);
         statusView.setPadding(dp(14), dp(2), dp(14), dp(4));
-        statusView.setText("Вставьте ссылку на плейлист или откройте файл");
+        statusView.setText("Откройте меню и добавьте плейлист");
 
         listView = new ListView(this);
         listView.setDivider(null);
@@ -156,37 +150,132 @@ public class MainActivity extends Activity {
             return true;
         });
 
-        root.addView(row1);
-        root.addView(row2);
+        root.addView(bar);
         root.addView(statusView);
         root.addView(listView, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         setContentView(root);
     }
 
-    private LinearLayout row() {
-        LinearLayout r = new LinearLayout(this);
-        r.setOrientation(LinearLayout.HORIZONTAL);
-        r.setGravity(Gravity.CENTER_VERTICAL);
-        r.setPadding(dp(8), dp(4), dp(8), 0);
-        return r;
-    }
-
-    private EditText edit(String hint) {
+    private EditText edit(String hint, String text, int inputType) {
         EditText e = new EditText(this);
         e.setHint(hint);
-        e.setHintTextColor(MUTED);
-        e.setTextColor(FG);
+        e.setText(text);
         e.setSingleLine(true);
-        e.setTextSize(15);
+        e.setInputType(inputType);
+        e.setSelectAllOnFocus(true);
         return e;
     }
 
+    private static GradientDrawable shape(int fill, int stroke, float radius) {
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(fill);
+        g.setCornerRadius(radius);
+        g.setStroke(2, stroke);
+        return g;
+    }
+
+    /** Кнопка с реакцией на нажатие и на фокус пульта. */
     private Button button(String text, View.OnClickListener l) {
         Button b = new Button(this);
         b.setText(text);
         b.setAllCaps(false);
+        b.setTextColor(FG);
+        b.setFocusable(true);
+        float r = dp(8);
+        StateListDrawable st = new StateListDrawable();
+        st.addState(new int[]{android.R.attr.state_pressed}, shape(ACCENT, ACCENT, r));
+        st.addState(new int[]{android.R.attr.state_focused}, shape(0xFF3A4150, ACCENT, r));
+        st.addState(new int[]{}, shape(0xFF2A2F3A, 0xFF2A2F3A, r));
+        b.setBackground(st);
         b.setOnClickListener(l);
         return b;
+    }
+
+    // ------------------------------------------------------------------- меню
+    private void showMenu() {
+        ArrayList<String> items = new ArrayList<>();
+        items.add("Плейлист по ссылке…");
+        items.add("Открыть файл…");
+        items.add("Группы и избранное…");
+        items.add(query.isEmpty() ? "Поиск…" : "Поиск: «" + query + "»…");
+        items.add("Телепрограмма (XMLTV)…");
+        new AlertDialog.Builder(this)
+                .setTitle("Меню")
+                .setItems(items.toArray(new String[0]), (d, which) -> {
+                    switch (which) {
+                        case 0: askUrl(); break;
+                        case 1: pickFile(); break;
+                        case 2: chooseGroup(); break;
+                        case 3: askSearch(); break;
+                        default: askEpg(); break;
+                    }
+                }).show();
+    }
+
+    private void askUrl() {
+        final EditText box = edit("http://… .m3u / .m3u8", prefs.getString("url", ""),
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        new AlertDialog.Builder(this)
+                .setTitle("Ссылка на плейлист")
+                .setView(pad(box))
+                .setPositiveButton("Загрузить", (d, w) -> loadUrl(box.getText().toString()))
+                .setNegativeButton("Отмена", null)
+                .show();
+    }
+
+    private void askSearch() {
+        final EditText box = edit("Название или группа", query, InputType.TYPE_CLASS_TEXT);
+        box.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
+        new AlertDialog.Builder(this)
+                .setTitle("Поиск")
+                .setView(pad(box))
+                .setPositiveButton("Найти", (d, w) -> {
+                    query = box.getText().toString().trim();
+                    refilter();
+                    listView.setSelection(0);
+                })
+                .setNeutralButton("Сбросить", (d, w) -> {
+                    query = "";
+                    refilter();
+                })
+                .setNegativeButton("Отмена", null)
+                .show();
+    }
+
+    private void askEpg() {
+        String saved = prefs.getString("epg", "");
+        if (saved.isEmpty() && headerEpg != null) saved = headerEpg;
+        final EditText box = edit("http://… .xml / .xml.gz", saved,
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        Epg e = Playlist.epg;
+        String state = e == null ? "Не загружена." : "Загружена: каналов " + e.channels() + ".";
+        new AlertDialog.Builder(this)
+                .setTitle("Телепрограмма (XMLTV)")
+                .setMessage(state + " Подходит ссылка на .xml или .xml.gz. Совпадение с каналами — по tvg-id или названию.")
+                .setView(pad(box))
+                .setPositiveButton("Загрузить", (d, w) -> {
+                    String u = box.getText().toString().trim();
+                    if (u.isEmpty()) return;
+                    if (!u.contains("://")) u = "http://" + u;
+                    prefs.edit().putString("epg", u).apply();
+                    loadEpg(u, true);
+                })
+                .setNeutralButton("Убрать", (d, w) -> {
+                    prefs.edit().remove("epg").apply();
+                    new File(getFilesDir(), EPG_CACHE).delete();
+                    Playlist.epg = null;
+                    adapter.notifyDataSetChanged();
+                    toast("Телепрограмма убрана");
+                })
+                .setNegativeButton("Отмена", null)
+                .show();
+    }
+
+    private View pad(View v) {
+        LinearLayout box = new LinearLayout(this);
+        box.setPadding(dp(20), dp(8), dp(20), 0);
+        box.addView(v, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        return box;
     }
 
     // ------------------------------------------------------------------ загрузка
@@ -211,23 +300,19 @@ public class MainActivity extends Activity {
     private void loadUrl(String address) {
         String url = address.trim();
         if (url.isEmpty()) return;
-        if (Ace.contentId(url) != null) {   // одиночная ссылка acestream://… — сразу список из одного канала
-            urlBox.setText(url);
-            hideKeyboard();
-            List<Channel> one = new java.util.ArrayList<>();
+        if (Ace.contentId(url) != null) {   // одиночная ссылка acestream://… — список из одного канала
+            List<Channel> one = new ArrayList<>();
             one.add(new Channel("Ace " + Ace.contentId(url).substring(0, 8), url, "", null, null));
             loaded(one, "Ace Stream");
             return;
         }
         if (!url.contains("://")) url = "http://" + url;
-        urlBox.setText(url);
-        hideKeyboard();
         status("Загрузка…");
         final String target = url;
         io.execute(() -> {
             try {
                 String text = Net.download(target);
-                List<Channel> chs = M3u.parse(text);
+                List<Channel> chs = parseText(text);
                 if (!chs.isEmpty()) {
                     saveCache(text);
                     prefs.edit().putString("url", target).apply();
@@ -251,7 +336,7 @@ public class MainActivity extends Activity {
                 InputStream in = getContentResolver().openInputStream(uri);
                 if (in == null) throw new IOException("файл недоступен");
                 String text = M3u.decode(Net.readAll(in));
-                List<Channel> chs = M3u.parse(text);
+                List<Channel> chs = parseText(text);
                 if (!chs.isEmpty()) saveCache(text);
                 String label = uri.getLastPathSegment() == null ? "Файл" : uri.getLastPathSegment();
                 runOnUiThread(() -> loaded(chs, label));
@@ -266,12 +351,17 @@ public class MainActivity extends Activity {
             File f = new File(getFilesDir(), CACHE);
             if (!f.exists()) return;
             try {
-                final List<Channel> chs = M3u.parse(M3u.decode(Net.readAll(new FileInputStream(f))));
+                final List<Channel> chs = parseText(M3u.decode(Net.readAll(new FileInputStream(f))));
                 runOnUiThread(() -> loaded(chs, "Из памяти"));
             } catch (IOException ignored) {
                 // кэш повреждён — просто пустой список
             }
         });
+    }
+
+    private List<Channel> parseText(String text) {
+        headerEpg = M3u.epgUrl(text);
+        return M3u.parse(text);
     }
 
     private void saveCache(String text) {
@@ -290,9 +380,53 @@ public class MainActivity extends Activity {
         Playlist.all = chs;
         group = null;
         favOnly = false;
-        groupButton.setText("Группы");
+        query = "";
         refilter();
         status(label + " · каналов: " + chs.size());
+        if (prefs.getString("epg", "").isEmpty() && headerEpg != null) loadEpg(headerEpg, false);
+        if (autoResume) {
+            autoResume = false;
+            resumeLast();
+        }
+    }
+
+    /** При запуске сразу включаем канал, который смотрели последним. */
+    private void resumeLast() {
+        String last = prefs.getString("last", "");
+        if (last.isEmpty()) return;
+        for (int i = 0; i < shown.size(); i++) {
+            if (shown.get(i).url.equals(last)) {
+                play(i);
+                return;
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ телепрограмма
+    private void loadEpg(final String url, final boolean force) {
+        io.execute(() -> {
+            File f = new File(getFilesDir(), EPG_CACHE);
+            try {
+                boolean fresh = f.exists() && System.currentTimeMillis() - f.lastModified() < 12 * 3600_000L;
+                if (force || !fresh) {
+                    byte[] data = Net.downloadBytes(url);
+                    try (FileOutputStream out = new FileOutputStream(f)) {
+                        out.write(data);
+                    }
+                }
+                final Epg e;
+                try (InputStream in = new FileInputStream(f)) {
+                    e = Epg.parse(in, System.currentTimeMillis());
+                }
+                Playlist.epg = e;
+                runOnUiThread(() -> {
+                    adapter.notifyDataSetChanged();
+                    toast("Телепрограмма: каналов " + e.channels());
+                });
+            } catch (Exception ex) {
+                runOnUiThread(() -> toast("Телепрограмма не загружена: " + ex.getMessage()));
+            }
+        });
     }
 
     private void pickFile() {
@@ -316,7 +450,7 @@ public class MainActivity extends Activity {
 
     // ------------------------------------------------------- фильтры и избранное
     private void refilter() {
-        String q = searchBox.getText().toString().trim().toLowerCase(Locale.ROOT);
+        String q = query.toLowerCase(Locale.ROOT);
         ArrayList<Channel> out = new ArrayList<>();
         for (Channel c : Playlist.all) {
             if (favOnly && !favs.contains(c.url)) continue;
@@ -328,7 +462,8 @@ public class MainActivity extends Activity {
         adapter.notifyDataSetChanged();
         if (!Playlist.all.isEmpty()) {
             status("Показано " + out.size() + " из " + Playlist.all.size()
-                    + (favOnly ? " · избранное" : group != null ? " · " + group : ""));
+                    + (favOnly ? " · избранное" : group != null ? " · " + group : "")
+                    + (q.isEmpty() ? "" : " · поиск «" + query + "»"));
         }
     }
 
@@ -345,8 +480,6 @@ public class MainActivity extends Activity {
                 .setItems(items.toArray(new String[0]), (d, which) -> {
                     favOnly = which == 1;
                     group = which >= 2 ? items.get(which) : null;
-                    groupButton.setText(which == 0 ? "Группы" : TextUtils.ellipsize(items.get(which),
-                            groupButton.getPaint(), dp(90), TextUtils.TruncateAt.END));
                     refilter();
                     listView.setSelection(0);
                 }).show();
@@ -366,6 +499,7 @@ public class MainActivity extends Activity {
         if (position < 0 || position >= shown.size()) return;
         Playlist.queue = shown;
         Playlist.pos = position;
+        prefs.edit().putString("last", shown.get(position).url).apply();
         opened = true;
         startActivity(new Intent(this, PlayerActivity.class));
     }
@@ -419,8 +553,14 @@ public class MainActivity extends Activity {
             Channel c = shown.get(i);
             tv[0].setText((favs.contains(c.url) ? "★ " : "") + c.name);
             tv[0].setTextColor(favs.contains(c.url) ? ACCENT : FG);
-            tv[1].setText(c.group);
-            tv[1].setVisibility(c.group.isEmpty() ? View.GONE : View.VISIBLE);
+            String sub = c.group;
+            Epg epg = Playlist.epg;
+            if (epg != null) {
+                Epg.Prog p = epg.current(c, System.currentTimeMillis());
+                if (p != null) sub = hm.format(new Date(p.start)) + " " + p.title + (sub.isEmpty() ? "" : "  ·  " + sub);
+            }
+            tv[1].setText(sub);
+            tv[1].setVisibility(sub.isEmpty() ? View.GONE : View.VISIBLE);
             return row;
         }
     }
