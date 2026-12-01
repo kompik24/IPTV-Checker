@@ -16,7 +16,7 @@ from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer  # noqa: E402
 from PySide6.QtMultimediaWidgets import QVideoWidget  # noqa: E402
 from PySide6.QtWidgets import (QApplication, QFileDialog, QHBoxLayout, QInputDialog, QLabel,  # noqa: E402
                                QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox,
-                               QPushButton, QSplitter, QVBoxLayout, QWidget)
+                               QPushButton, QSlider, QSplitter, QVBoxLayout, QWidget)
 
 from . import core  # noqa: E402
 
@@ -70,7 +70,8 @@ class MainWindow(QMainWindow):
         # --- плеер
         self.player = QMediaPlayer(self)
         self.audio = QAudioOutput(self)
-        self.audio.setVolume(0.7)
+        self.audio.setVolume(self.settings.get("volume", 70) / 100.0)
+        self.audio.setMuted(bool(self.settings.get("muted", False)))
         self.player.setAudioOutput(self.audio)
         self.video = QVideoWidget()
         self.player.setVideoOutput(self.video)
@@ -110,6 +111,23 @@ class MainWindow(QMainWindow):
         rv.addWidget(self.now_title)
         rv.addWidget(self.now_epg)
         rv.addWidget(self.video, 1)
+        snd = QHBoxLayout()
+        self.mute_btn = QPushButton()
+        self.mute_btn.setFixedWidth(48)
+        self.mute_btn.setToolTip("Без звука (M)")
+        self.mute_btn.clicked.connect(self.toggle_mute)
+        self.volume = QSlider(Qt.Horizontal)
+        self.volume.setRange(0, 100)
+        self.volume.setValue(int(self.settings.get("volume", 70)))
+        self.volume.setToolTip("Громкость (↑ ↓ или колесо мыши)")
+        self.volume.valueChanged.connect(self._on_volume)
+        self.vol_label = QLabel()
+        self.vol_label.setFixedWidth(40)
+        snd.addWidget(self.mute_btn)
+        snd.addWidget(self.volume, 1)
+        snd.addWidget(self.vol_label)
+        rv.addLayout(snd)
+        self._show_volume()
 
         split = QSplitter()
         split.addWidget(left)
@@ -120,7 +138,9 @@ class MainWindow(QMainWindow):
 
         for key, fn in ((Qt.Key_Space, self.toggle_pause), (Qt.Key_F, self.toggle_fullscreen),
                         (Qt.Key_Escape, self.exit_fullscreen), (Qt.Key_PageDown, lambda: self.step(1)),
-                        (Qt.Key_PageUp, lambda: self.step(-1))):
+                        (Qt.Key_PageUp, lambda: self.step(-1)),
+                        (Qt.Key_Up, lambda: self.change_volume(5)), (Qt.Key_Down, lambda: self.change_volume(-5)),
+                        (Qt.Key_M, self.toggle_mute)):
             QShortcut(QKeySequence(key), self).activated.connect(fn)
         self._tick = QTimer(self)
         self._tick.timeout.connect(self._refresh_epg_view)
@@ -319,6 +339,35 @@ class MainWindow(QMainWindow):
             self.player.pause()
         else:
             self.player.play()
+
+    def _show_volume(self) -> None:
+        muted = self.audio.isMuted() or self.volume.value() == 0
+        self.mute_btn.setText("🔇" if muted else "🔊")
+        self.vol_label.setText("0%" if muted and self.audio.isMuted() else f"{self.volume.value()}%")
+
+    def _on_volume(self, v: int) -> None:
+        self.audio.setVolume(v / 100.0)
+        if v > 0 and self.audio.isMuted():
+            self.audio.setMuted(False)
+        self.settings["volume"], self.settings["muted"] = v, self.audio.isMuted()
+        self._show_volume()
+        self._save()
+
+    def change_volume(self, delta: int) -> None:
+        self.volume.setValue(max(0, min(100, self.volume.value() + delta)))
+
+    def toggle_mute(self) -> None:
+        self.audio.setMuted(not self.audio.isMuted())
+        self.settings["muted"] = self.audio.isMuted()
+        self._show_volume()
+        self._save()
+
+    def wheelEvent(self, e) -> None:  # noqa: N802 — колесо мыши над окном меняет громкость
+        if self.video.underMouse():
+            self.change_volume(5 if e.angleDelta().y() > 0 else -5)
+            e.accept()
+        else:
+            super().wheelEvent(e)
 
     def toggle_fullscreen(self) -> None:
         self.video.setFullScreen(not self.video.isFullScreen())

@@ -35,5 +35,14 @@ with tempfile.TemporaryDirectory() as d:
     w.favs.add(w.shown[0].url)
     w._save()
     assert core.load_settings(d)["fav"]
+    w.volume.setValue(40)
+    assert abs(w.audio.volume() - 0.4) < 0.01
+    w.change_volume(-100)
+    assert w.volume.value() == 0
+    w.change_volume(5)
+    w.toggle_mute()
+    assert w.audio.isMuted() and core.load_settings(d)["muted"] is True
+    w.toggle_mute()
+    assert not w.audio.isMuted() and core.load_settings(d)["volume"] == 5
     w.close()
 print("SMOKE OK")
