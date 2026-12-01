@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Каталог APK</title>
+<style>
+:root{--bg:#f5f6f8;--card:#fff;--fg:#1c2230;--muted:#6b7585;--line:#e1e5ec;--acc:#e8710a;--accfg:#fff;--bad:#c62828;--ok:#2e7d32}
+@media (prefers-color-scheme:dark){:root{--bg:#111318;--card:#1b1f27;--fg:#e6e9ee;--muted:#8a94a3;--line:#2a2f3a;--acc:#ff8a24;--accfg:#111318;--bad:#ef5350;--ok:#66bb6a}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+header{display:flex;align-items:center;gap:12px;padding:14px 20px;border-bottom:1px solid var(--line);background:var(--card)}
+header h1{font-size:18px;margin:0;flex:1}
+main{max-width:1100px;margin:0 auto;padding:16px;display:grid;grid-template-columns:260px 1fr;gap:16px}
+@media(max-width:800px){main{grid-template-columns:1fr}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px}
+h2{font-size:15px;margin:0 0 10px}
+button,.btn{text-decoration:none;font:inherit;border:1px solid var(--line);background:var(--card);color:var(--fg);border-radius:8px;padding:6px 12px;cursor:pointer}
+button:hover{border-color:var(--acc)}button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
+button.primary{background:var(--acc);color:var(--accfg);border-color:var(--acc);font-weight:600}
+button.danger{color:var(--bad)}button:disabled{opacity:.5;cursor:default}
+input,select,textarea{font:inherit;color:var(--fg);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:7px 9px;width:100%}
+label{display:block;font-size:13px;color:var(--muted);margin:8px 0 3px}
+.row{display:flex;gap:8px;align-items:center}.row>*{min-width:0}
+.cat{display:flex;align-items:center;gap:6px;padding:6px 4px;border-radius:8px;cursor:pointer}
+.cat:hover,.cat.sel{background:var(--bg)}.cat.sel{font-weight:600}
+.cat .n{color:var(--muted);font-size:12px}.cat .name{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cat button{padding:1px 7px;font-size:13px}
+.app{display:grid;grid-template-columns:1fr auto;gap:4px 10px;padding:10px 0;border-top:1px solid var(--line)}
+.app:first-child{border-top:0}
+.app .t{font-weight:600}.app .m{color:var(--muted);font-size:13px;word-break:break-all}
+.badge{display:inline-block;font-size:11px;padding:1px 7px;border-radius:99px;background:var(--bg);border:1px solid var(--line);color:var(--muted);margin-left:6px;vertical-align:middle}
+.badge.old{color:var(--bad);border-color:var(--bad)}
+.actions{display:flex;gap:6px;flex-wrap:wrap;align-items:flex-start}
+.drop{border:2px dashed var(--line);border-radius:10px;padding:16px;text-align:center;color:var(--muted);cursor:pointer}
+.drop.over{border-color:var(--acc);color:var(--fg)}
+progress{width:100%;height:10px}
+#msg{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);background:var(--fg);color:var(--bg);padding:9px 16px;border-radius:10px;display:none;max-width:90vw;z-index:9}
+.login{max-width:340px;margin:12vh auto;padding:0 16px}
+.gap{display:flex;flex-direction:column;gap:16px}
+</style>
+</head>
+<body>
+<div id="login" class="login" hidden>
+  <div class="card">
+    <h2>Каталог APK — вход</h2>
+    <label for="pw">Пароль панели</label>
+    <input id="pw" type="password" autocomplete="current-password">
+    <p><button class="primary" id="loginBtn">Войти</button></p>
+  </div>
+</div>
+<div id="panel" hidden>
+  <header>
+    <h1>Каталог APK</h1>
+    <span id="stats" class="badge"></span>
+    <button id="cleanupBtn" title="Оставить только самую новую версию каждого приложения">Удалить устаревшие версии</button>
+    <button id="logoutBtn">Выйти</button>
+  </header>
+  <main>
+    <aside class="card">
+      <h2>Категории</h2>
+      <div id="cats"></div>
+      <div class="row" style="margin-top:10px">
+        <input id="newCat" placeholder="Новая категория" maxlength="60">
+        <button id="addCat" class="primary">+</button>
+      </div>
+    </aside>
+    <section class="gap">
+      <div class="card">
+        <h2>Добавить приложение</h2>
+        <div class="drop" id="drop" tabindex="0">Перетащите APK сюда или нажмите для выбора<input id="file" type="file" accept=".apk,application/vnd.android.package-archive" hidden></div>
+        <div id="upForm" hidden>
+          <p id="fileInfo" class="m"></p>
+          <div class="row"><div style="flex:2"><label for="upName">Название (если пусто — из файла)</label><input id="upName"></div>
+          <div style="flex:1"><label for="upVer">Версия (если пусто — из файла)</label><input id="upVer"></div></div>
+          <label for="upCat">Категория</label><select id="upCat"></select>
+          <label for="upNotes">Описание</label><textarea id="upNotes" rows="2" maxlength="500"></textarea>
+          <label style="display:flex;gap:8px;align-items:center;color:var(--fg)"><input id="upReplace" type="checkbox" checked style="width:auto"> Заменить старые версии этого приложения</label>
+          <p><button id="upBtn" class="primary">Загрузить</button> <button id="upCancel">Отмена</button></p>
+          <progress id="prog" max="100" value="0" hidden></progress>
+        </div>
+      </div>
+      <div class="card"><h2 id="listTitle">Приложения</h2><div id="apps"></div></div>
+    </section>
+  </main>
+</div>
+<div id="msg" role="status"></div>
+<script>
+const $=id=>document.getElementById(id);
+let data={categories:[],apps:[]},sel='*',file=null;
+function toast(t){const m=$('msg');m.textContent=t;m.style.display='block';clearTimeout(toast.t);toast.t=setTimeout(()=>m.style.display='none',3500)}
+async function api(path,body){
+  const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})});
+  const j=await r.json().catch(()=>({}));
+  if(r.status===401){show(false);throw new Error('Войдите заново')}
+  if(!r.ok)throw new Error(j.error||('Ошибка '+r.status));
+  return j;
+}
+function fmtSize(n){return n>=1048576?(n/1048576).toFixed(1)+' МБ':Math.max(1,Math.round(n/1024))+' КБ'}
+function fmtDate(t){return new Date(t*1000).toLocaleDateString('ru-RU')}
+function el(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e}
+function show(admin){$('login').hidden=admin;$('panel').hidden=!admin;if(admin)load();else $('pw').focus()}
+async function load(){
+  const r=await fetch('/api/catalog');if(r.status===401){show(false);return}
+  data=await r.json();render();
+}
+function newestMap(){const m={};for(const a of data.apps){const k=(a.package||a.name).toLowerCase();if(!m[k]||a.version_code>m[k].version_code||(a.version_code===m[k].version_code&&a.added>m[k].added))m[k]=a}return m}
+function render(){
+  const cnt={'':0};data.categories.forEach(c=>cnt[c.id]=0);data.apps.forEach(a=>cnt[a.category in cnt?a.category:'']++);
+  const old=data.apps.length-Object.keys(newestMap()).length;
+  $('stats').textContent=data.apps.length+' прил.'+(old?' · устаревших: '+old:'');
+  $('cleanupBtn').disabled=!old;
+  const box=$('cats');box.textContent='';
+  const items=[['*','Все',data.apps.length],...data.categories.map(c=>[c.id,c.name,cnt[c.id]]),['','Без категории',cnt['']]];
+  for(const [id,name,n] of items){
+    const d=el('div','cat'+(sel===id?' sel':''));d.append(el('span','name',name),el('span','n',n));
+    d.onclick=()=>{sel=id;render()};
+    if(id!=='*'&&id!==''){
+      const ed=el('button',null,'✎');ed.title='Переименовать';ed.onclick=async e=>{e.stopPropagation();const v=prompt('Новое название категории',name);if(v&&v.trim())await act(()=>api('/admin/category/rename',{id,name:v}))};
+      const dl=el('button','danger','✕');dl.title='Удалить категорию (приложения перейдут в «Без категории»)';dl.onclick=async e=>{e.stopPropagation();if(confirm('Удалить категорию «'+name+'»? Приложения останутся, перейдут в «Без категории».')){if(sel===id)sel='*';await act(()=>api('/admin/category/delete',{id}))}};
+      d.append(ed,dl);
+    }
+    box.append(d);
+  }
+  const up=$('upCat');const cur=up.value;up.textContent='';up.append(new Option('Без категории',''));data.categories.forEach(c=>up.append(new Option(c.name,c.id)));up.value=[...up.options].some(o=>o.value===cur)?cur:(sel!=='*'?sel:'');
+  const list=data.apps.filter(a=>sel==='*'||(sel===''?!data.categories.some(c=>c.id===a.category):a.category===sel));
+  const nm=newestMap();
+  $('listTitle').textContent='Приложения ('+list.length+')';
+  const ab=$('apps');ab.textContent='';
+  if(!list.length)ab.append(el('p','m','Здесь пока пусто'));
+  for(const a of list){
+    const row=el('div','app'),left=el('div'),t=el('div','t',a.name);
+    t.append(el('span','badge',a.version||'—'));
+    if(nm[(a.package||a.name).toLowerCase()]!==a)t.append(el('span','badge old','устарела'));
+    left.append(t,el('div','m',a.package+' · '+fmtSize(a.size)+' · '+fmtDate(a.added)));
+    if(a.notes)left.append(el('div','m',a.notes));
+    const acts=el('div','actions');
+    const cs=document.createElement('select');cs.style.width='auto';cs.append(new Option('Без категории',''));data.categories.forEach(c=>cs.append(new Option(c.name,c.id)));cs.value=a.category;cs.title='Категория';
+    cs.onchange=()=>act(()=>api('/admin/app/update',{id:a.id,category:cs.value}));
+    const ed=el('button',null,'Изменить');ed.onclick=async()=>{const n=prompt('Название',a.name);if(n===null)return;const v=prompt('Версия',a.version);if(v===null)return;const d=prompt('Описание',a.notes||'');if(d===null)return;await act(()=>api('/admin/app/update',{id:a.id,name:n,version:v,notes:d}))};
+    const dl=el('a','btn','Скачать');dl.href=a.url;
+    const rm=el('button','danger','Удалить');rm.onclick=async()=>{if(confirm('Удалить «'+a.name+' '+a.version+'» вместе с файлом?'))await act(()=>api('/admin/app/delete',{id:a.id}))};
+    acts.append(cs,ed,dl,rm);row.append(left,acts);ab.append(row);
+  }
+}
+async function act(f){try{await f();await load()}catch(e){toast(e.message)}}
+$('loginBtn').onclick=async()=>{try{await api('/login',{password:$('pw').value});$('pw').value='';show(true)}catch(e){toast(e.message)}};
+$('pw').onkeydown=e=>{if(e.key==='Enter')$('loginBtn').click()};
+$('logoutBtn').onclick=async()=>{await api('/logout');show(false)};
+$('addCat').onclick=async()=>{const v=$('newCat').value;if(!v.trim())return;await act(async()=>{await api('/admin/category',{name:v});$('newCat').value=''})};
+$('newCat').onkeydown=e=>{if(e.key==='Enter')$('addCat').click()};
+$('cleanupBtn').onclick=async()=>{if(!confirm('Удалить все старые версии? У каждого приложения останется только самая новая.'))return;try{const r=await api('/admin/cleanup');toast('Удалено версий: '+r.removed);await load()}catch(e){toast(e.message)}};
+const drop=$('drop');
+drop.onclick=()=>$('file').click();drop.onkeydown=e=>{if(e.key==='Enter'||e.key===' ')$('file').click()};
+drop.ondragover=e=>{e.preventDefault();drop.classList.add('over')};drop.ondragleave=()=>drop.classList.remove('over');
+drop.ondrop=e=>{e.preventDefault();drop.classList.remove('over');pick(e.dataTransfer.files[0])};
+$('file').onchange=e=>pick(e.target.files[0]);
+function pick(f){if(!f)return;file=f;$('fileInfo').textContent=f.name+' · '+fmtSize(f.size);$('upForm').hidden=false;drop.hidden=true;$('prog').hidden=true}
+function resetUp(){file=null;$('file').value='';$('upForm').hidden=true;drop.hidden=false;$('upName').value='';$('upVer').value='';$('upNotes').value='';$('upBtn').disabled=false}
+$('upCancel').onclick=resetUp;
+$('upBtn').onclick=()=>{
+  if(!file)return;
+  const q=new URLSearchParams({filename:file.name,name:$('upName').value,version:$('upVer').value,category:$('upCat').value,notes:$('upNotes').value,replace:$('upReplace').checked?'1':'0'});
+  const x=new XMLHttpRequest();x.open('POST','/admin/upload?'+q);
+  $('upBtn').disabled=true;$('prog').hidden=false;$('prog').value=0;
+  x.upload.onprogress=e=>{if(e.lengthComputable)$('prog').value=e.loaded*100/e.total};
+  x.onload=()=>{let j={};try{j=JSON.parse(x.responseText)}catch(_){}
+    if(x.status===200){toast('Добавлено: '+j.name+' '+j.version+(j.removed_old?' · старых удалено: '+j.removed_old:''));resetUp();load()}
+    else{if(x.status===401)show(false);toast(j.error||('Ошибка '+x.status));$('upBtn').disabled=false}};
+  x.onerror=()=>{toast('Нет связи с сервером');$('upBtn').disabled=false};
+  x.send(file);
+};
+fetch('/api/me').then(r=>r.json()).then(j=>show(j.admin)).catch(()=>show(false));
+</script>
+</body>
+</html>
