@@ -1,0 +1,79 @@
+name: Build IPTV Lite Ace
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "ace/**"
+      - ".github/workflows/build-ace.yml"
+  pull_request:
+    paths:
+      - "ace/**"
+      - ".github/workflows/build-ace.yml"
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+      - name: Prepare signing key (optional)
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            {
+              echo "KEYSTORE_PATH=$RUNNER_TEMP/release.jks"
+              echo "KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD"
+              echo "KEY_ALIAS=$KEY_ALIAS"
+              echo "KEY_PASSWORD=$KEY_PASSWORD"
+            } >> "$GITHUB_ENV"
+          fi
+      # Ошибки сборки и тестов выводятся аннотацией (видно на странице запуска).
+      - name: Unit tests and release build
+        working-directory: ace
+        run: |
+          set +e
+          gradle --no-daemon --console=plain testDebugUnitTest assembleRelease > build.log 2>&1
+          code=$?
+          tail -n 40 build.log
+          if [ $code -ne 0 ]; then
+            msg=$(grep -E "error:|FAILED|What went wrong|Execution failed|Could not|AssertionError|Exception" -A2 build.log | head -n 40 | sed 's/%/%25/g' | awk '{printf "%s%%0A",$0}')
+            [ -z "$msg" ] && msg=$(tail -n 40 build.log | sed 's/%/%25/g' | awk '{printf "%s%%0A",$0}')
+            echo "::error title=Gradle build failed::${msg:0:3500}"
+            exit 1
+          fi
+      - name: Package
+        run: |
+          cp ace/app/build/outputs/apk/release/app-release.apk IPTV-Lite-Ace.apk
+          size=$(stat -c %s IPTV-Lite-Ace.apk)
+          echo "::notice title=APK size::$size bytes"
+          unzip -l IPTV-Lite-Ace.apk | tail -n 1
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: IPTV-Lite-Ace
+          path: IPTV-Lite-Ace.apk
+          if-no-files-found: error
+          retention-days: 30
+      - name: Publish to GitHub Release
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view ace-latest >/dev/null 2>&1 || \
+            gh release create ace-latest --prerelease \
+              --title "IPTV Lite Ace: последняя сборка" \
+              --notes "IPTV Lite с Ace Stream (нужен установленный Ace Stream). Автоматическая сборка." \
+              --target "$GITHUB_SHA"
+          gh release upload ace-latest IPTV-Lite-Ace.apk --clobber
