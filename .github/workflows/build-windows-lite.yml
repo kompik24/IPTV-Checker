@@ -1,0 +1,79 @@
+name: Build IPTV Lite for Windows
+
+on:
+  push:
+    paths:
+      - "windows-lite/**"
+      - ".github/workflows/build-windows-lite.yml"
+  pull_request:
+    paths:
+      - "windows-lite/**"
+      - ".github/workflows/build-windows-lite.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    env:
+      PYTHONIOENCODING: utf-8
+      PYTHONUTF8: "1"
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: windows-lite
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt pyinstaller
+
+      # Ошибки выводятся аннотацией (видно на странице запуска).
+      - name: Unit tests
+        run: |
+          $out = (python -m unittest discover -s tests 2>&1 | Out-String)
+          Write-Host $out
+          if ($LASTEXITCODE -ne 0) {
+            $tail = $out.Substring([Math]::Max(0, $out.Length - 3500)).Replace('%','%25').Replace("`r","").Replace("`n",'%0A')
+            Write-Host "::error title=Unit tests failed::$tail"
+            exit 1
+          }
+      - name: GUI smoke test (offscreen)
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          $out = (python tests/smoke_gui.py 2>&1 | Out-String)
+          Write-Host $out
+          if ($LASTEXITCODE -ne 0 -or $out -notmatch "SMOKE OK") {
+            $tail = $out.Substring([Math]::Max(0, $out.Length - 3500)).Replace('%','%25').Replace("`r","").Replace("`n",'%0A')
+            Write-Host "::error title=GUI smoke test failed::$tail"
+            exit 1
+          }
+      - name: Build application
+        run: python -m PyInstaller --noconfirm --clean --windowed --onedir --name IPTVLite run_app.py
+      - name: Package
+        run: |
+          Copy-Item README.md dist/IPTVLite/README.md
+          Compress-Archive -Path "dist/IPTVLite" -DestinationPath "IPTV-Lite-Windows.zip" -Force
+          (Get-Item IPTV-Lite-Windows.zip).Length
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: IPTVLite-Windows
+          path: windows-lite/IPTV-Lite-Windows.zip
+          if-no-files-found: error
+          retention-days: 30
+      - name: Publish to GitHub Release
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view windows-lite-latest 2>$null | Out-Null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create windows-lite-latest --prerelease --title "IPTV Lite Windows: последняя сборка" --notes "Автоматическая сборка. Распакуйте архив и запустите IPTVLite.exe." --target $env:GITHUB_SHA
+          }
+          gh release upload windows-lite-latest IPTV-Lite-Windows.zip --clobber
