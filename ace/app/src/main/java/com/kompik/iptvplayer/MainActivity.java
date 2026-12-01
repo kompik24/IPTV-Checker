@@ -72,7 +72,9 @@ public class MainActivity extends Activity {
         super.onCreate(state);
         prefs = getSharedPreferences("p", MODE_PRIVATE);
         favs = new HashSet<>(prefs.getStringSet("fav", new HashSet<String>()));
+        installCrashLog();
         buildUi();
+        showLastCrash();
         boolean fromIntent = handleIntent(getIntent());
         if (!fromIntent) {
             autoResume = state == null;   // не повторять после поворота экрана
@@ -80,6 +82,39 @@ public class MainActivity extends Activity {
         }
         String epgUrl = prefs.getString("epg", "");
         if (!epgUrl.isEmpty()) loadEpg(epgUrl, false);
+    }
+
+    /** Записывает причину падения в файл, чтобы показать её при следующем запуске. */
+    private void installCrashLog() {
+        final File f = new File(getFilesDir(), "crash.txt");
+        final Thread.UncaughtExceptionHandler old = Thread.getDefaultUncaughtExceptionHandler();
+        Thread.setDefaultUncaughtExceptionHandler((t, e) -> {
+            try (java.io.PrintWriter w = new java.io.PrintWriter(f, "UTF-8")) {
+                w.println(new Date() + "  поток: " + t.getName());
+                e.printStackTrace(w);
+            } catch (Throwable ignored) {
+                // не удалось записать — падаем как обычно
+            }
+            if (old != null) old.uncaughtException(t, e);
+        });
+    }
+
+    private void showLastCrash() {
+        File f = new File(getFilesDir(), "crash.txt");
+        if (!f.exists()) return;
+        String text;
+        try (InputStream in = new FileInputStream(f)) {
+            text = M3u.decode(Net.readAll(in));
+        } catch (IOException e) {
+            text = "не удалось прочитать";
+        }
+        f.delete();
+        if (text.length() > 1800) text = text.substring(0, 1800);
+        new AlertDialog.Builder(this)
+                .setTitle("Прошлый запуск завершился ошибкой")
+                .setMessage(text)
+                .setPositiveButton("OK", null)
+                .show();
     }
 
     @Override
@@ -408,12 +443,7 @@ public class MainActivity extends Activity {
             File f = new File(getFilesDir(), EPG_CACHE);
             try {
                 boolean fresh = f.exists() && System.currentTimeMillis() - f.lastModified() < 12 * 3600_000L;
-                if (force || !fresh) {
-                    byte[] data = Net.downloadBytes(url);
-                    try (FileOutputStream out = new FileOutputStream(f)) {
-                        out.write(data);
-                    }
-                }
+                if (force || !fresh) Net.downloadToFile(url, f, 300L * 1024 * 1024);
                 final Epg e;
                 try (InputStream in = new FileInputStream(f)) {
                     e = Epg.parse(in, System.currentTimeMillis());
@@ -423,8 +453,10 @@ public class MainActivity extends Activity {
                     adapter.notifyDataSetChanged();
                     toast("Телепрограмма: каналов " + e.channels());
                 });
-            } catch (Exception ex) {
-                runOnUiThread(() -> toast("Телепрограмма не загружена: " + ex.getMessage()));
+            } catch (Throwable ex) {   // в том числе OutOfMemoryError: телепрограмма не должна ронять приложение
+                Playlist.epg = null;
+                final String why = ex instanceof OutOfMemoryError ? "не хватает памяти" : String.valueOf(ex.getMessage());
+                runOnUiThread(() -> toast("Телепрограмма не загружена: " + why));
             }
         });
     }
