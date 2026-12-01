@@ -13,11 +13,15 @@ final class Net {
     private Net() {}
 
     static String download(String address) throws IOException {
+        return M3u.decode(downloadBytes(address));
+    }
+
+    static byte[] downloadBytes(String address) throws IOException {
         String current = address;
         for (int i = 0; i < 6; i++) {
             HttpURLConnection c = (HttpURLConnection) new URL(current).openConnection();
             c.setConnectTimeout(10000);
-            c.setReadTimeout(20000);
+            c.setReadTimeout(30000);
             c.setInstanceFollowRedirects(false);
             c.setRequestProperty("User-Agent", USER_AGENT);
             try {
@@ -29,7 +33,7 @@ final class Net {
                     continue;
                 }
                 if (code < 200 || code >= 300) throw new IOException("HTTP " + code);
-                return M3u.decode(readAll(c.getInputStream()));
+                return readAll(c.getInputStream());
             } finally {
                 c.disconnect();
             }

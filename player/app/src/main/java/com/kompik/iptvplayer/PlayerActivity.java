@@ -18,7 +18,6 @@ import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
-import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -38,7 +37,10 @@ import androidx.media3.exoplayer.hls.HlsMediaSource;
 import androidx.media3.exoplayer.source.MediaSource;
 import androidx.media3.exoplayer.source.ProgressiveMediaSource;
 
+import java.text.SimpleDateFormat;
 import java.util.Collections;
+import java.util.Date;
+import java.util.Locale;
 import java.util.List;
 
 /**
@@ -55,9 +57,10 @@ public class PlayerActivity extends Activity {
     private VideoFrame frame;
     private SurfaceView surface;
     private View overlay;
-    private TextView title, info, status;
+    private TextView title, info, status, epgView;
     private GestureDetector gestures;
 
+    private final SimpleDateFormat hm = new SimpleDateFormat("HH:mm", Locale.ROOT);
     private int retries;
     private boolean altTried;      // уже пробовали другой тип источника (HLS <-> прямой поток)
     private boolean usingHls;
@@ -144,14 +147,13 @@ public class PlayerActivity extends Activity {
         info.setTextColor(0xFFB8C0CC);
         info.setTextSize(12);
         info.setSingleLine(true);
-        LinearLayout buttons = new LinearLayout(this);
-        buttons.setOrientation(LinearLayout.HORIZONTAL);
-        buttons.setPadding(0, dp(6), 0, 0);
-        buttons.addView(navButton("◀ Назад", -1));
-        buttons.addView(navButton("Далее ▶", 1));
+        epgView = new TextView(this);
+        epgView.setTextColor(0xFFFFD9B0);
+        epgView.setTextSize(13);
+        epgView.setPadding(0, dp(4), 0, 0);
         panel.addView(title);
         panel.addView(info);
-        panel.addView(buttons);
+        panel.addView(epgView);
         overlay = panel;
         FrameLayout.LayoutParams op = new FrameLayout.LayoutParams(-1, -2, Gravity.TOP);
         root.addView(overlay, op);
@@ -180,15 +182,6 @@ public class PlayerActivity extends Activity {
         });
         root.setOnTouchListener((v, e) -> gestures.onTouchEvent(e));
         setContentView(root);
-    }
-
-    private Button navButton(String text, final int dir) {
-        Button b = new Button(this);
-        b.setText(text);
-        b.setAllCaps(false);
-        b.setFocusable(false);   // на ТВ стрелки пульта должны доходить до активности
-        b.setOnClickListener(v -> step(dir));
-        return b;
     }
 
     private void toggleOverlay() {
@@ -383,5 +376,23 @@ public class PlayerActivity extends Activity {
     private void refreshInfo() {
         String pos = (Playlist.pos + 1) + " / " + Playlist.queue.size();
         info.setText(videoInfo.isEmpty() ? pos : pos + " · " + videoInfo);
+        Epg epg = Playlist.epg;
+        StringBuilder sb = new StringBuilder();
+        if (epg != null && !Playlist.queue.isEmpty()) {
+            long now = System.currentTimeMillis();
+            Channel c = current();
+            Epg.Prog p = epg.current(c, now);
+            if (p != null) {
+                sb.append("Сейчас: ").append(hm.format(new Date(p.start))).append('–')
+                        .append(hm.format(new Date(p.stop))).append("  ").append(p.title);
+            }
+            Epg.Prog n = epg.next(c, now);
+            if (n != null) {
+                if (sb.length() > 0) sb.append('\n');
+                sb.append("Далее: ").append(hm.format(new Date(n.start))).append("  ").append(n.title);
+            }
+        }
+        epgView.setText(sb);
+        epgView.setVisibility(sb.length() == 0 ? View.GONE : View.VISIBLE);
     }
 }
