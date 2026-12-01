@@ -5,7 +5,9 @@
 | Платформа | Папка | Скачать |
 |-----------|-------|---------|
 | Windows 10/11 | [`windows/`](windows) | [IPTV-Checker-Windows.zip](https://github.com/kompik24/IPTV-Checker/releases/download/windows-latest/IPTV-Checker-Windows.zip) |
-| Android 7+ | [`android/`](android) | [IPTV-Checker.apk](https://github.com/kompik24/IPTV-Checker/releases/download/android-latest/IPTV-Checker.apk) |
+| Android 7+ (проверка) | [`android/`](android) | [IPTV-Checker.apk](https://github.com/kompik24/IPTV-Checker/releases/download/android-latest/IPTV-Checker.apk) |
+| Android 5+ (лёгкий плеер) | [`player/`](player) | [IPTV-Lite.apk](https://github.com/kompik24/IPTV-Checker/releases/download/player-latest/IPTV-Lite.apk) |
+| Windows 10/11 (лёгкий плеер) | [`windows-lite/`](windows-lite) | [IPTV-Lite-Windows.zip](https://github.com/kompik24/IPTV-Checker/releases/download/windows-lite-latest/IPTV-Lite-Windows.zip) |
 | Android IPTV Player 7+ | [`android-player/`](android-player) | APK build is in progress (GitHub Actions artifact) |
 
-Обе версии собираются автоматически в GitHub Actions и публикуются в Releases (`windows-latest`, `android-latest`).
+Все версии собираются автоматически в GitHub Actions и публикуются в Releases (`windows-latest`, `android-latest`, `player-latest`).
