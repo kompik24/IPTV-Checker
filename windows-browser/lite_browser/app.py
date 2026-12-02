@@ -100,7 +100,10 @@ class Shared:
             def work(tile=t) -> None:
                 got = core.fetch_icon(self.icons, tile.url)
                 if got:
-                    self.bus.icon_ready.emit(got)
+                    try:
+                        self.bus.icon_ready.emit(got)
+                    except RuntimeError:
+                        pass     # программа уже закрывается
 
             threading.Thread(target=work, daemon=True).start()
 

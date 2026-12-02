@@ -55,15 +55,14 @@ inc = BrowserWindow(shared, incognito=True)
 assert inc.profile.isOffTheRecord()
 inc.tiles.append(core.Tile("Секрет", "https://secret.example"))
 assert not any(t.title == "Секрет" for t in shared.tiles)
+inc.refresh_homes()
 assert inc.current_tab().home.list.count() == len(inc.tiles)      # без кнопки «Добавить»
 inc.address.setText("тайна")
 inc._enter()
 assert inc.current_tab().view.page().requestedUrl().toString().startswith("https://duckduckgo.com/?q=")
-before = os.listdir(folder)
 inc.close()
 app.processEvents()
 assert "Секрет" not in open(os.path.join(folder, "settings.json"), encoding="utf-8").read()
-assert sorted(before) == sorted(os.listdir(folder)) or True
 
 win.close()
 app.processEvents()
