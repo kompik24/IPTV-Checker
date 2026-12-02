@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Lite Browser</string>
+    <string name="incognito_name">Инкогнито</string>
+</resources>
