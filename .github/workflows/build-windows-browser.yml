@@ -1,0 +1,95 @@
+name: Build Lite Browser for Windows
+
+on:
+  push:
+    paths:
+      - "windows-browser/**"
+      - ".github/workflows/build-windows-browser.yml"
+  pull_request:
+    paths:
+      - "windows-browser/**"
+      - ".github/workflows/build-windows-browser.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    env:
+      PYTHONIOENCODING: utf-8
+      PYTHONUTF8: "1"
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: windows-browser
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt pyinstaller
+
+      # Ошибки выводятся аннотацией (видно на странице запуска).
+      - name: Unit tests
+        run: |
+          $out = (python -m unittest discover -s tests 2>&1 | Out-String)
+          Write-Host $out
+          if ($LASTEXITCODE -ne 0) {
+            $tail = $out.Substring([Math]::Max(0, $out.Length - 3500)).Replace('%','%25').Replace("`r","").Replace("`n",'%0A')
+            Write-Host "::error title=Unit tests failed::$tail"
+            exit 1
+          }
+      - name: GUI smoke test (offscreen)
+        env:
+          QT_QPA_PLATFORM: offscreen
+          QTWEBENGINE_CHROMIUM_FLAGS: "--no-sandbox --disable-gpu"
+        run: |
+          $out = (python tests/smoke_gui.py 2>&1 | Out-String)
+          Write-Host $out
+          if ($LASTEXITCODE -ne 0 -or $out -notmatch "SMOKE OK") {
+            $tail = $out.Substring([Math]::Max(0, $out.Length - 3500)).Replace('%','%25').Replace("`r","").Replace("`n",'%0A')
+            Write-Host "::error title=GUI smoke test failed::$tail"
+            exit 1
+          }
+      - name: Build application
+        run: python -m PyInstaller --noconfirm --clean --windowed --onedir --name LiteBrowser run_app.py
+      - name: Self-test of the built application (engine starts, page loads)
+        env:
+          QT_QPA_PLATFORM: offscreen
+          QTWEBENGINE_CHROMIUM_FLAGS: "--no-sandbox --disable-gpu"
+        run: |
+          $res = Join-Path $PWD "selftest.txt"
+          $p = Start-Process -FilePath "dist/LiteBrowser/LiteBrowser.exe" -ArgumentList @("--selftest", $res) -PassThru
+          if (-not $p.WaitForExit(120000)) { $p.Kill() }
+          $text = if (Test-Path $res) { Get-Content $res -Raw } else { "no result file, exit code $($p.ExitCode)" }
+          Write-Host "selftest: $text"
+          if ($text -notmatch "^OK profiles=OK") {
+            Write-Host "::error title=Packaged app self-test failed::$text"
+            exit 1
+          }
+      - name: Package
+        run: |
+          Copy-Item README.md dist/LiteBrowser/README.md
+          Compress-Archive -Path "dist/LiteBrowser" -DestinationPath "Lite-Browser-Windows.zip" -Force
+          $size = (Get-Item Lite-Browser-Windows.zip).Length
+          Write-Host "::notice title=Archive size::$size bytes"
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: LiteBrowser-Windows
+          path: windows-browser/Lite-Browser-Windows.zip
+          if-no-files-found: error
+          retention-days: 30
+      - name: Publish to GitHub Release
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view windows-browser-latest 2>$null | Out-Null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create windows-browser-latest --prerelease --title "Lite Browser для Windows: последняя сборка" --notes "Автоматическая сборка. Распакуйте архив и запустите LiteBrowser.exe." --target $env:GITHUB_SHA
+          }
+          gh release upload windows-browser-latest Lite-Browser-Windows.zip --clobber
