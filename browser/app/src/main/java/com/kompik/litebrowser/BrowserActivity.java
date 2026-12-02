@@ -258,9 +258,11 @@ public abstract class BrowserActivity extends Activity {
         address.setPadding(dp(16), dp(8), dp(16), dp(8));
         address.setOnEditorActionListener((v, action, e) -> {
             if (action == EditorInfo.IME_ACTION_GO || (e != null && e.getKeyCode() == KeyEvent.KEYCODE_ENTER)) {
+                // Текст читаем до снятия фокуса: потеря фокуса перерисовывает строку и стирает ввод.
+                String typed = address.getText().toString();
                 hideKeyboard();
                 address.clearFocus();
-                load(address.getText().toString());
+                load(typed);
                 return true;
             }
             return false;
