@@ -134,7 +134,18 @@ public class MainActivity extends Activity {
         channelList.setFocusable(true);
         channelList.setFocusableInTouchMode(true);
         channelList.setSelector(android.R.color.darker_gray);
-        adapter = new ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, new ArrayList<>());
+        adapter = new ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, new ArrayList<>()) {
+            @Override public View getView(int position, View convertView, ViewGroup parent) {
+                TextView row = (TextView) super.getView(position, convertView, parent);
+                row.setTextColor(Color.WHITE);
+                row.setTextSize(17);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setPadding(dp(16), dp(8), dp(12), dp(8));
+                row.setMinHeight(dp(54));
+                row.setBackgroundColor(Color.TRANSPARENT);
+                return row;
+            }
+        };
         channelList.setAdapter(adapter);
         channelList.setOnItemClickListener((parent, view, position, id) -> play(visible.get(position)));
         channelList.setOnItemLongClickListener((parent, view, position, id) -> {
