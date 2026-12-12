@@ -15,6 +15,7 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ListView;
+import android.widget.AdapterView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -44,12 +45,14 @@ public class MainActivity extends Activity {
     private ArrayAdapter<String> adapter;
     private EditText playlistInput, searchInput;
     private TextView status;
+    private ListView channelList;
     private boolean favoritesOnly = false;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         getWindow().setStatusBarColor(Color.rgb(20, 23, 28));
         getWindow().setNavigationBarColor(Color.BLACK);
+        favorites.addAll(getPreferences(0).getStringSet("favorites", new HashSet<>()));
         buildUi();
         player = new ExoPlayer.Builder(this).build();
         playerView.setPlayer(player);
@@ -70,8 +73,9 @@ public class MainActivity extends Activity {
 
         TextView title = new TextView(this);
         title.setText("TVON");
-        title.setTextColor(Color.WHITE);
-        title.setTextSize(21);
+        title.setTextColor(Color.rgb(242, 138, 53));
+        title.setTextSize(25);
+        title.setTypeface(null, android.graphics.Typeface.BOLD);
         title.setGravity(Gravity.CENTER_VERTICAL);
         title.setPadding(dp(4), dp(4), 0, dp(8));
         root.addView(title, new LinearLayout.LayoutParams(-1, dp(42)));
@@ -84,6 +88,7 @@ public class MainActivity extends Activity {
         playlistInput.setHint("Ссылка на M3U / M3U8");
         sourceRow.addView(playlistInput, new LinearLayout.LayoutParams(0, dp(48), 1));
         Button load = button("Загрузить");
+        load.setContentDescription("Загрузить плейлист по ссылке");
         load.setOnClickListener(v -> loadRemote(playlistInput.getText().toString().trim()));
         sourceRow.addView(load);
         root.addView(sourceRow);
@@ -125,11 +130,14 @@ public class MainActivity extends Activity {
             @Override public void afterTextChanged(Editable s) {}
         });
 
-        ListView list = new ListView(this);
+        channelList = new ListView(this);
+        channelList.setFocusable(true);
+        channelList.setFocusableInTouchMode(true);
+        channelList.setSelector(android.R.color.darker_gray);
         adapter = new ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, new ArrayList<>());
-        list.setAdapter(adapter);
-        list.setOnItemClickListener((parent, view, position, id) -> play(visible.get(position)));
-        list.setOnItemLongClickListener((parent, view, position, id) -> {
+        channelList.setAdapter(adapter);
+        channelList.setOnItemClickListener((parent, view, position, id) -> play(visible.get(position)));
+        channelList.setOnItemLongClickListener((parent, view, position, id) -> {
             Channel selected = visible.get(position);
             if (favorites.contains(selected.url)) {
                 favorites.remove(selected.url);
@@ -138,10 +146,12 @@ public class MainActivity extends Activity {
                 favorites.add(selected.url);
                 toast("Добавлено в избранное");
             }
+            getPreferences(0).edit().putStringSet("favorites", new HashSet<>(favorites)).apply();
             filter();
             return true;
         });
-        root.addView(list, new LinearLayout.LayoutParams(-1, 0, 1));
+        root.addView(channelList, new LinearLayout.LayoutParams(-1, 0, 1));
+        channelList.requestFocus();
         setContentView(root);
     }
 
@@ -149,6 +159,9 @@ public class MainActivity extends Activity {
         Button b = new Button(this);
         b.setText(text);
         b.setTextColor(Color.WHITE);
+        b.setTextSize(14);
+        b.setFocusable(true);
+        b.setFocusableInTouchMode(true);
         b.setAllCaps(false);
         b.setBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.rgb(230, 112, 38)));
         return b;
@@ -160,9 +173,14 @@ public class MainActivity extends Activity {
         getPreferences(0).edit().putString("playlist", address).apply();
         io.execute(() -> {
             try {
-                BufferedReader reader = new BufferedReader(new InputStreamReader(new URL(address).openStream(), "UTF-8"));
+                java.net.HttpURLConnection connection = (java.net.HttpURLConnection) new URL(address).openConnection();
+                connection.setConnectTimeout(12000);
+                connection.setReadTimeout(20000);
+                connection.setRequestProperty("User-Agent", "TVON/0.1.0");
+                BufferedReader reader = new BufferedReader(new InputStreamReader(connection.getInputStream(), "UTF-8"));
                 List<Channel> parsed = M3uParser.parse(reader);
                 reader.close();
+                connection.disconnect();
                 runOnUiThread(() -> showChannels(parsed));
             } catch (Exception e) { runOnUiThread(() -> setStatus("Не удалось загрузить: " + e.getMessage())); }
         });
@@ -188,7 +206,8 @@ public class MainActivity extends Activity {
         channels.clear();
         channels.addAll(parsed);
         filter();
-        setStatus("Загружено каналов: " + channels.size());
+        setStatus("Загружено каналов: " + channels.size() + " • удерживайте OK/нажатие для избранного");
+        if (channelList != null && !visible.isEmpty()) channelList.requestFocus();
     }
 
     private void filter() {
@@ -200,7 +219,7 @@ public class MainActivity extends Activity {
             boolean matches = channel.name.toLowerCase().contains(query) || channel.group.toLowerCase().contains(query);
             if (matches && (!favoritesOnly || favorites.contains(channel.url))) {
                 visible.add(channel);
-                labels.add(channel.toString());
+                labels.add((favorites.contains(channel.url) ? "★  " : "") + channel.toString());
             }
         }
         adapter.clear();
@@ -232,6 +251,11 @@ public class MainActivity extends Activity {
     private void setStatus(String message) { runOnUiThread(() -> status.setText(message)); }
     private void toast(String message) { Toast.makeText(this, message, Toast.LENGTH_SHORT).show(); }
     private int dp(int value) { return (int) (value * getResources().getDisplayMetrics().density + 0.5f); }
+
+    @Override protected void onPause() {
+        super.onPause();
+        getPreferences(0).edit().putStringSet("favorites", new HashSet<>(favorites)).apply();
+    }
 
     @Override protected void onDestroy() {
         if (player != null) { player.release(); player = null; }
