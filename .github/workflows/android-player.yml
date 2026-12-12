@@ -1,4 +1,4 @@
-name: Build IPTV Player Android
+name: Build TVON Android
 
 on:
   workflow_dispatch:
@@ -35,7 +35,7 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: IPTV-Player-Android-debug
+          name: TVON-Android-debug
           path: android-player/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 30
