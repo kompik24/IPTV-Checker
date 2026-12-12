@@ -69,7 +69,7 @@ public class MainActivity extends Activity {
         root.setBackgroundColor(Color.rgb(20, 23, 28));
 
         TextView title = new TextView(this);
-        title.setText("IPTV PLAYER");
+        title.setText("TVON");
         title.setTextColor(Color.WHITE);
         title.setTextSize(21);
         title.setGravity(Gravity.CENTER_VERTICAL);
