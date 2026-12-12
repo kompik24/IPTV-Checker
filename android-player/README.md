@@ -1,19 +1,24 @@
-# IPTV Player for Android
+# TVON for Android
 
-Standalone Android IPTV player (minimum Android 7.0 / API 24).
+TVON is a standalone IPTV player for Android phones and Android TV.
+Minimum supported version: Android 7.0 (API 24).
 
-## Current first build scope
-- Load an M3U/M3U8 playlist from URL or local file.
-- Parse channel names and group-title values.
+## Current implementation baseline
+- Import M3U/M3U8 playlists from a URL or local file.
+- Parse channel names and group titles.
 - Search channels and filter favourites.
-- Play standard HTTP(S)/HLS streams inside the app with Media3.
-- Ace Stream links are handed to the installed Ace Stream Engine/Media app; the player then requests an HLS manifest from the local engine HTTP API and plays it in-app.
+- Play HTTP(S) and HLS streams in-app using AndroidX Media3 / ExoPlayer.
+- Hand off Ace Stream links to an installed Ace Stream app and resolve playback through its local HTTP API.
+
+## Important limitation
+The original `test+0.24.2.apk` is not currently available in the working files. This project is therefore a TVON-branded IPTV player foundation, not a verified one-to-one clone. Exact feature parity requires the original APK or a feature list/screenshots.
 
 ## Ace Stream requirement
-Ace Stream Engine or Ace Stream Media must be installed separately. The app does not bundle proprietary Ace Stream engine binaries. Official Android integration uses the Ace Stream service and its HTTP API. This initial bridge targets the default local HTTP API port (6878); service-client integration and device-specific testing are next steps.
+Ace Stream Engine or Ace Stream Media must be installed separately. Proprietary Ace Stream binaries are not bundled. The bridge currently targets the default local HTTP API port (6878); device-specific testing remains necessary.
 
 ## Build
 Requires JDK 17, Android SDK 35 and Gradle 8.9:
+
 `gradle --no-daemon :app:assembleDebug`
 
-APK: `app/build/outputs/apk/debug/app-debug.apk`
+APK output: `app/build/outputs/apk/debug/app-debug.apk`.
